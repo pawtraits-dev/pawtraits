@@ -88,7 +88,7 @@ export default function QrReportPage() {
         <CardContent>
           {!data?.byBreed?.length ? <p className="text-gray-500 text-sm">No scans in this period.</p> : (
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">Breed</th><th className="text-right">Designs</th><th className="text-right">Scans</th><th className="text-right">Orders</th><th className="text-right">Conversion</th></tr></thead>
+              <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">Breed</th><th className="text-right">Designs</th><th className="text-right">Scans</th><th className="text-right">Orders</th><th className="text-right">Conversion</th><th className="text-right">Card scans</th><th className="text-right">Card visitors</th></tr></thead>
               <tbody>
                 {data.byBreed.map(r => (
                   <tr key={`${r.breed}|${r.animal ?? ''}`} className="border-b last:border-0">
@@ -97,6 +97,8 @@ export default function QrReportPage() {
                     <td className="text-right">{r.scans}</td>
                     <td className="text-right">{r.orders}</td>
                     <td className="text-right">{pct(r.orders, r.scans)}</td>
+                    <td className="text-right">{r.card_scans ?? 0}</td>
+                    <td className="text-right">{r.card_visitors ?? 0}</td>
                   </tr>
                 ))}
                 <tr className="font-medium">
@@ -105,11 +107,33 @@ export default function QrReportPage() {
                   <td className="text-right">{data.byBreed.reduce((n, r) => n + r.scans, 0)}</td>
                   <td className="text-right">{data.byBreed.reduce((n, r) => n + r.orders, 0)}</td>
                   <td className="text-right">{pct(data.byBreed.reduce((n, r) => n + r.orders, 0), data.byBreed.reduce((n, r) => n + r.scans, 0))}</td>
+                  <td className="text-right">{data.byBreed.reduce((n, r) => n + (r.card_scans ?? 0), 0)}</td>
+                  <td className="text-right"></td>
                 </tr>
               </tbody>
             </table>
           )}
+          {data?.cardScansMissing && <p className="mt-2 text-xs text-amber-700">Run db/migrations/2026-12-01-divider-scans.sql in Supabase to start counting divider card scans.</p>}
+          {data?.cardScans?.truncated && <p className="mt-2 text-xs text-amber-700">Over 20,000 divider card scans in this period: only the first 20,000 are counted.</p>}
           {data?.scansTruncated && <p className="mt-2 text-xs text-amber-700">Over 20,000 scans in this period: only the first 20,000 are counted. Choose a shorter period for exact totals.</p>}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle className="text-lg">Divider card scans by day</CardTitle></CardHeader>
+        <CardContent>
+          <p className="text-sm mb-2">Total card scans: <span className="font-semibold">{data?.cardScans?.total ?? 0}</span></p>
+          {data?.cardScansMissing ? <p className="text-gray-500 text-sm">Run db/migrations/2026-12-01-divider-scans.sql in Supabase to start counting divider card scans.</p>
+            : !data?.cardScans?.byDay.length ? <p className="text-gray-500 text-sm">No divider card scans in this period.</p> : (
+            <table className="w-full text-sm max-w-xs">
+              <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">Date</th><th className="text-right">Card scans</th></tr></thead>
+              <tbody>
+                {data.cardScans.byDay.map(d => (
+                  <tr key={d.day} className="border-b last:border-0"><td className="py-2">{d.day}</td><td className="text-right">{d.scans}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </CardContent>
       </Card>
 

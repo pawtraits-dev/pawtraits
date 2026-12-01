@@ -1,6 +1,6 @@
 /** QR report roll-ups: per design (with details) and per breed. Run: npx tsx scripts/test-qr-report.ts */
 import assert from 'node:assert/strict';
-import { rollUpImages, rollUpBreeds, NO_BREED, MISSING_DESIGN, type ScanRow, type DesignDetails } from '../lib/stock/qr-report';
+import { rollUpImages, rollUpBreeds, mergeCardScans, NO_BREED, MISSING_DESIGN, type ScanRow, type DesignDetails } from '../lib/stock/qr-report';
 
 export {};
 let passed = 0;
@@ -40,4 +40,25 @@ t('same breed name for a dog and a cat stays separate', () => {
   assert.equal(rollUpBreeds(rollUpImages([scan(1, 'a'), scan(2, 'b')], i2)).length, 2);
 });
 t('no scans', () => { assert.deepEqual(rollUpImages([], info), []); assert.deepEqual(rollUpBreeds([]), []); });
+t('card scans: merge into existing breeds, card-only breeds appear, totals and visitors', () => {
+  const b = rollUpBreeds(rollUpImages(scans, info));
+  const card = [{ breed_id: 'B-LAB', scans: 3, visitors: 2 }, { breed_id: 'B-PUG', scans: 9, visitors: 4 }, { breed_id: null, scans: 1, visitors: 1 }];
+  const names = new Map([['B-LAB', { name: 'Labrador Retriever', animal: 'dog' }], ['B-PUG', { name: 'Pug', animal: 'dog' }]]);
+  const m = mergeCardScans(b, card, names);
+  const lab = m.find(r => r.breed === 'Labrador Retriever')!;
+  assert.deepEqual([lab.scans, lab.card_scans, lab.card_visitors], [5, 3, 2]);
+  const pug = m.find(r => r.breed === 'Pug')!;
+  assert.deepEqual([pug.designs, pug.scans, pug.card_scans, pug.card_visitors, pug.animal], [0, 0, 9, 4, 'dog']);
+  assert.equal(m.find(r => r.breed === 'Tabby')!.card_scans, 0);
+  assert.equal(m.find(r => r.breed === NO_BREED)!.card_scans, 1);
+  assert.equal(m.reduce((n, r) => n + (r.card_scans ?? 0), 0), 13);
+  assert.equal(m[0].breed, 'Pug');                       // 9 card scans beats 5 + 3
+  assert.equal(b.find(r => r.breed === 'Pug'), undefined); // inputs not mutated
+});
+t('card scans: none leaves rows as before with zero card counts', () => {
+  const b = rollUpBreeds(rollUpImages(scans, info));
+  const m = mergeCardScans(b, [], new Map());
+  assert.deepEqual(m.map(r => [r.breed, r.scans]), b.map(r => [r.breed, r.scans]));
+  assert.ok(m.every(r => r.card_scans === 0 && r.card_visitors === 0));
+});
 console.log(`qr-report: ${passed} passed`);

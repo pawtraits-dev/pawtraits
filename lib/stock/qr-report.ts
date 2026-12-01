@@ -23,6 +23,10 @@ export interface QrBreedRow {
   designs: number;        // distinct designs scanned
   scans: number;
   orders: number;
+  /** Scans of the QR on the breed divider card (default 0) */
+  card_scans?: number;
+  /** Distinct people who scanned the divider card */
+  card_visitors?: number;
 }
 
 export const NO_BREED = 'No breed set';
@@ -57,4 +61,31 @@ export function rollUpBreeds(images: QrImageRow[]): QrBreedRow[] {
     byBreed.set(key, row);
   }
   return Array.from(byBreed.values()).sort((a, b) => b.scans - a.scans || a.breed.localeCompare(b.breed));
+}
+
+/**
+ * Adds breed divider card scans to the by-breed rows. Rows are matched on breed name and dog/cat (breed
+ * names are unique in the breeds table). Breeds with only card scans get their own row. Sorted by sticker
+ * scans plus card scans, most first.
+ */
+export function mergeCardScans(
+  breeds: QrBreedRow[],
+  card: Array<{ breed_id: string | null; scans: number; visitors: number }>,
+  names: Map<string, { name: string; animal: string | null }>,
+): QrBreedRow[] {
+  const rows = new Map<string, QrBreedRow>();
+  for (const r of breeds) rows.set(`${r.breed}|${r.animal ?? ''}`, { ...r, card_scans: r.card_scans ?? 0, card_visitors: r.card_visitors ?? 0 });
+  for (const c of card) {
+    const n = c.breed_id ? names.get(c.breed_id) : undefined;
+    const breed = n?.name ?? NO_BREED;
+    const animal = n?.animal ?? null;
+    const key = `${breed}|${animal ?? ''}`;
+    const row = rows.get(key) ?? { breed, animal, designs: 0, scans: 0, orders: 0, card_scans: 0, card_visitors: 0 };
+    row.card_scans = (row.card_scans ?? 0) + c.scans;
+    // The same person may be counted under two rows only if two breed ids share a name, which cannot happen
+    row.card_visitors = (row.card_visitors ?? 0) + c.visitors;
+    rows.set(key, row);
+  }
+  return Array.from(rows.values()).sort((a, b) =>
+    (b.scans + (b.card_scans ?? 0)) - (a.scans + (a.card_scans ?? 0)) || a.breed.localeCompare(b.breed));
 }
