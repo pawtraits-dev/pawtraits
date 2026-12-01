@@ -116,7 +116,20 @@ export async function GET(request: NextRequest) {
     topImages,
     byBreed,
     totalScans: scans.length,
-    cardScans: cardScansMissing ? null : { total: cardRows.length, byDay: dividerScansByDay(cardRows), truncated: cardTruncated },
+    cardScans: cardScansMissing ? null : {
+      total: cardRows.length,
+      // One row per breed scanned (most scanned first), with its name, dog/cat, visitors and last scan
+      byBreed: cardByBreed.map(c => ({
+        breed_id: c.breed_id,
+        breed: (c.breed_id && cardBreedNames.get(c.breed_id)?.name) || 'Unknown breed',
+        animal: (c.breed_id && cardBreedNames.get(c.breed_id)?.animal) || null,
+        scans: c.scans,
+        visitors: c.visitors,
+        last_at: c.last_at,
+      })),
+      byDay: dividerScansByDay(cardRows),
+      truncated: cardTruncated,
+    },
     cardScansMissing,
     scansTruncated,
   });

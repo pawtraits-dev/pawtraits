@@ -58,20 +58,23 @@ export interface DividerScanRow {
   created_at: string;
 }
 
-export interface DividerBreedCount { breed_id: string | null; scans: number; visitors: number }
+export interface DividerBreedCount { breed_id: string | null; scans: number; visitors: number; last_at: string | null }
 
 /** Card scans and distinct visitors per breed (visitor id, or the IP hash when there is none) */
 export function rollUpDividerScans(rows: DividerScanRow[]): DividerBreedCount[] {
-  const byBreed = new Map<string, { breed_id: string | null; scans: number; who: Set<string> }>();
+  const byBreed = new Map<string, { breed_id: string | null; scans: number; who: Set<string>; last_at: string | null }>();
   for (const r of rows) {
     const key = r.breed_id ?? '';
-    const agg = byBreed.get(key) ?? { breed_id: r.breed_id, scans: 0, who: new Set<string>() };
+    const agg = byBreed.get(key) ?? { breed_id: r.breed_id, scans: 0, who: new Set<string>(), last_at: null };
     agg.scans++;
+    if (r.created_at && (!agg.last_at || r.created_at > agg.last_at)) agg.last_at = r.created_at;
     const who = r.visitor_id || r.ip_hash;
     if (who) agg.who.add(who);
     byBreed.set(key, agg);
   }
-  return Array.from(byBreed.values()).map(a => ({ breed_id: a.breed_id, scans: a.scans, visitors: a.who.size }));
+  return Array.from(byBreed.values())
+    .map(a => ({ breed_id: a.breed_id, scans: a.scans, visitors: a.who.size, last_at: a.last_at }))
+    .sort((a, b) => b.scans - a.scans || b.visitors - a.visitors || String(b.last_at).localeCompare(String(a.last_at)));
 }
 
 /** Card scans per day (UK date), newest first */

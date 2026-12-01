@@ -64,6 +64,11 @@ t('roll-up: scans and distinct visitors per breed, ip hash when no visitor', () 
   assert.deepEqual([n.scans, n.visitors], [1, 1]);
   assert.deepEqual(rollUpDividerScans([]), []);
 });
+t('roll-up: most scanned breed first, with the time of its last scan', () => {
+  const r = (breed_id: string, created_at: string) => ({ breed_id, visitor_id: null, ip_hash: null, created_at });
+  const out = rollUpDividerScans([r('lab', '2026-12-01T10:00:00Z'), r('pug', '2026-12-01T09:00:00Z'), r('pug', '2026-12-01T12:30:00Z'), r('pug', '2026-11-30T08:00:00Z')]);
+  assert.deepEqual(out.map(x => [x.breed_id, x.scans, x.last_at]), [['pug', 3, '2026-12-01T12:30:00Z'], ['lab', 1, '2026-12-01T10:00:00Z']]);
+});
 t('by day: UK dates, newest first', () => {
   const d = dividerScansByDay([{ created_at: '2026-11-29T10:00:00Z' }, { created_at: '2026-12-01T09:00:00Z' }, { created_at: '2026-12-01T23:30:00Z' }, { created_at: '2026-07-01T23:30:00Z' }, { created_at: 'bad' }]);
   assert.deepEqual(d, [{ day: '2026-12-01', scans: 2 }, { day: '2026-11-29', scans: 1 }, { day: '2026-07-02', scans: 1 }]);

@@ -120,20 +120,33 @@ export default function QrReportPage() {
       </Card>
 
       <Card>
-        <CardHeader><CardTitle className="text-lg">Divider card scans by day</CardTitle></CardHeader>
+        <CardHeader><CardTitle className="text-lg">Divider card scans by breed</CardTitle></CardHeader>
         <CardContent>
-          <p className="text-sm mb-2">Total card scans: <span className="font-semibold">{data?.cardScans?.total ?? 0}</span></p>
           {data?.cardScansMissing ? <p className="text-gray-500 text-sm">Run db/migrations/2026-12-01-divider-scans.sql in Supabase to start counting divider card scans.</p>
-            : !data?.cardScans?.byDay.length ? <p className="text-gray-500 text-sm">No divider card scans in this period.</p> : (
-            <table className="w-full text-sm max-w-xs">
-              <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">Date</th><th className="text-right">Card scans</th></tr></thead>
+            : !data?.cardScans?.byBreed?.length ? <p className="text-gray-500 text-sm">No divider card scans in this period.</p> : (
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">Breed</th><th className="text-right">Card scans</th><th className="text-right">Visitors</th><th className="text-right">Last scanned</th><th></th></tr></thead>
               <tbody>
-                {data.cardScans.byDay.map(d => (
-                  <tr key={d.day} className="border-b last:border-0"><td className="py-2">{d.day}</td><td className="text-right">{d.scans}</td></tr>
+                {data.cardScans.byBreed.map(r => (
+                  <tr key={r.breed_id ?? 'unknown'} className="border-b last:border-0">
+                    <td className="py-2">{r.breed}{r.animal && <span className="ml-2 text-xs text-gray-500">{r.animal === 'cat' ? 'Cat' : r.animal === 'dog' ? 'Dog' : r.animal}</span>}</td>
+                    <td className="text-right">{r.scans}</td>
+                    <td className="text-right">{r.visitors}</td>
+                    <td className="text-right whitespace-nowrap">{r.last_at ? new Date(r.last_at).toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
+                    <td className="text-right whitespace-nowrap">
+                      {r.breed_id && <a href={`/browse?type=${r.animal === 'cat' ? 'cats' : 'dogs'}&breed=${r.breed_id}`} target="_blank" rel="noopener noreferrer" className="text-purple-700 hover:underline">View breed ↗</a>}
+                    </td>
+                  </tr>
                 ))}
+                <tr className="font-medium">
+                  <td className="py-2">Total</td>
+                  <td className="text-right">{data.cardScans.total}</td>
+                  <td></td><td></td><td></td>
+                </tr>
               </tbody>
             </table>
           )}
+          {data?.cardScans?.truncated && <p className="mt-2 text-xs text-amber-700">Over 20,000 divider card scans in this period: only the first 20,000 are counted.</p>}
         </CardContent>
       </Card>
 

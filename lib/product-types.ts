@@ -446,7 +446,7 @@ export interface QrReport {
   topImages: Array<{ stock_ref: number; image_id: string | null; scans: number; orders: number; title: string | null; thumb: string | null; breed: string | null; animal: string | null }>;
   byBreed?: Array<{ breed: string; animal: string | null; designs: number; scans: number; orders: number; card_scans?: number; card_visitors?: number }>;
   /** Breed divider card scans in range (non-bot); absent when the table does not exist yet */
-  cardScans?: { total: number; byDay: Array<{ day: string; scans: number }>; truncated: boolean } | null;
+  cardScans?: { total: number; byBreed: Array<{ breed_id: string | null; breed: string; animal: string | null; scans: number; visitors: number; last_at: string | null }>; byDay: Array<{ day: string; scans: number }>; truncated: boolean } | null;
   /** True when divider_scans is missing (migration not run) */
   cardScansMissing?: boolean;
   totalScans?: number;
