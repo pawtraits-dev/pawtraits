@@ -7,6 +7,7 @@ import {
   buildEnforcedCsp, buildReportOnlyCsp, generateNonce, isCspReportOnlyEnabled,
   reportingEndpointsHeader, wantsHtmlDocument,
 } from './lib/security/csp'
+import { dividerRedirect } from './lib/stock/divider-scan'
 
 // Initialize global rate limiter
 const rateLimiter = new RateLimiter({
@@ -101,6 +102,14 @@ export async function middleware(req: NextRequest) {
     const url = req.nextUrl.clone()
     url.pathname = '/s/' + req.nextUrl.pathname.slice(3)
     return NextResponse.rewrite(url)
+  }
+
+  // Breed divider cards (already printed) link to /browse?type=..&breed=<id>&src=divider. Send that one request
+  // shape to /d/<id>, which records the scan and redirects to the same breed page without src=divider.
+  // Everything else, and any link prefetch, is untouched (dividerRedirect returns null).
+  if (req.nextUrl.pathname === '/browse' && req.nextUrl.searchParams.get('src') === 'divider') {
+    const target = dividerRedirect(req.nextUrl, req.headers, req.method)
+    if (target) return NextResponse.redirect(new URL(target, req.url), 307)
   }
 
   // One design page: /shop/<design> → /customise/<design> (spec: docs/specs/customer-ux-round-1.md).

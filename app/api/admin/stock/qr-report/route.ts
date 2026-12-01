@@ -7,7 +7,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, serviceClient } from '@/lib/qr/server';
 import { fetchAll } from '@/lib/marketing/audiences';
 import { designInfo } from '@/lib/stock/trade-prints';
-import { rollUpImages, rollUpBreeds, type ScanRow } from '@/lib/stock/qr-report';
+import { rollUpImages, rollUpBreeds, mergeCardScans, type ScanRow } from '@/lib/stock/qr-report';
+import { rollUpDividerScans, dividerScansByDay, type DividerScanRow } from '@/lib/stock/divider-scan';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,7 +64,32 @@ export async function GET(request: NextRequest) {
   const info = await designInfo(supabase, Array.from(new Set(scans.map(s => s.image_id).filter((id): id is string => !!id))));
   const images = rollUpImages(scans, info);
   const topImages = images.slice(0, 50);
-  const byBreed = rollUpBreeds(images);
+  // Breed divider card scans in range (non-bot). The table may not exist yet: then the report works as before.
+  let cardRows: DividerScanRow[] = [];
+  let cardTruncated = false;
+  let cardScansMissing = false;
+  try {
+    const got = await fetchAll<DividerScanRow>((a, b) => supabase
+      .from('divider_scans')
+      .select('breed_id, visitor_id, ip_hash, created_at')
+      .eq('is_bot', false)
+      .gte('created_at', fromTs)
+      .lt('created_at', toTs)
+      .order('created_at')
+      .range(a, b));
+    cardRows = got.rows; cardTruncated = got.truncated;
+  } catch (e: any) {
+    // Missing table (migration not run): say so. Any other failure just leaves card scans out of this report.
+    cardScansMissing = /divider_scans|does not exist|schema cache/i.test(String(e?.message ?? ''));
+  }
+  const cardByBreed = rollUpDividerScans(cardRows);
+  const cardBreedNames = new Map<string, { name: string; animal: string | null }>();
+  const cardBreedIds = cardByBreed.map(c => c.breed_id).filter((id): id is string => !!id);
+  if (cardBreedIds.length) {
+    const { data: breedRows } = await supabase.from('breeds').select('id, name, animal_type').in('id', cardBreedIds.slice(0, 500));
+    for (const b of breedRows ?? []) cardBreedNames.set(b.id, { name: b.name, animal: b.animal_type ?? null });
+  }
+  const byBreed = mergeCardScans(rollUpBreeds(images), cardByBreed, cardBreedNames);
 
   // "Email me this preview" requests that carried a stall scan, by location (skipped quietly before the preview-emails migration)
   const previewByCode = new Map<string, { requested: number; opened: number }>();
@@ -90,6 +116,8 @@ export async function GET(request: NextRequest) {
     topImages,
     byBreed,
     totalScans: scans.length,
+    cardScans: cardScansMissing ? null : { total: cardRows.length, byDay: dividerScansByDay(cardRows), truncated: cardTruncated },
+    cardScansMissing,
     scansTruncated,
   });
 }
