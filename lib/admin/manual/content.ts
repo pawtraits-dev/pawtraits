@@ -980,7 +980,7 @@ export const GUIDES: Guide[] = [
           'Open **Sticker QR Report** and set **From** and **To**.',
           '**By location** shows scans, visitors, orders, conversion and revenue for each stall.',
           '**Most scanned images** shows which designs people look at most.',
-          'Scans of the QR code on the divider cards now appear too: **Card scans** and **Card visitors** in **Scans by breed**, and **Divider card scans by day**.',
+          'Scans of the QR code on the divider cards now appear too: **Card scans** and **Card visitors** in **Scans by breed**, and **Divider card scans by breed** (each breed scanned, with visitors and when it was last scanned).',
           'Someone scanning a sticker in the pub, long after the sale, still counts for the stall that sold it.',
         ],
         links: [P.qrReport],
