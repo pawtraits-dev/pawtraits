@@ -1,9 +1,13 @@
 /**
  * GET /api/admin/stock/qr-report?from=YYYY-MM-DD&to=YYYY-MM-DD
- * Sticker scan → order performance by location, plus top scanned images.
+ * Sticker scan → order performance by location, the most scanned designs (thumbnail, breed, link)
+ * and totals by breed.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, serviceClient } from '@/lib/qr/server';
+import { fetchAll } from '@/lib/marketing/audiences';
+import { designInfo } from '@/lib/stock/trade-prints';
+import { rollUpImages, rollUpBreeds, type ScanRow } from '@/lib/stock/qr-report';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,25 +41,29 @@ export async function GET(request: NextRequest) {
     byLocation.set(key, agg);
   }
 
-  // Top scanned images in range (non-bot)
+  // Scanned designs in range (non-bot). Paged: Supabase returns at most 1,000 rows per request.
   const fromTs = `${from}T00:00:00Z`;
   const toTs = new Date(new Date(`${to}T00:00:00Z`).getTime() + 864e5).toISOString();
-  const { data: scans, error: scanErr } = await supabase
-    .from('qr_scans')
-    .select('stock_ref, image_id, order_id, location_code')
-    .eq('is_bot', false)
-    .gte('created_at', fromTs)
-    .lt('created_at', toTs)
-    .limit(20000);
-  if (scanErr) return NextResponse.json({ error: scanErr.message }, { status: 500 });
-
-  const byImage = new Map<number, { stock_ref: number; image_id: string | null; scans: number; orders: number }>();
-  for (const s of scans ?? []) {
-    const agg = byImage.get(s.stock_ref) ?? { stock_ref: s.stock_ref, image_id: s.image_id, scans: 0, orders: 0 };
-    agg.scans++; if (s.order_id) agg.orders++;
-    byImage.set(s.stock_ref, agg);
+  let scans: ScanRow[] = [];
+  let scansTruncated = false;
+  try {
+    const got = await fetchAll<ScanRow>((a, b) => supabase
+      .from('qr_scans')
+      .select('stock_ref, image_id, order_id')
+      .eq('is_bot', false)
+      .gte('created_at', fromTs)
+      .lt('created_at', toTs)
+      .order('created_at')
+      .range(a, b));
+    scans = got.rows; scansTruncated = got.truncated;
+  } catch (e: any) {
+    return NextResponse.json({ error: e?.message || 'Could not load scans' }, { status: 500 });
   }
-  const topImages = Array.from(byImage.values()).sort((a, b) => b.scans - a.scans).slice(0, 25);
+
+  const info = await designInfo(supabase, Array.from(new Set(scans.map(s => s.image_id).filter((id): id is string => !!id))));
+  const images = rollUpImages(scans, info);
+  const topImages = images.slice(0, 50);
+  const byBreed = rollUpBreeds(images);
 
   // "Email me this preview" requests that carried a stall scan, by location (skipped quietly before the preview-emails migration)
   const previewByCode = new Map<string, { requested: number; opened: number }>();
@@ -80,5 +88,8 @@ export async function GET(request: NextRequest) {
     locations,
     daily: daily ?? [],
     topImages,
+    byBreed,
+    totalScans: scans.length,
+    scansTruncated,
   });
 }
