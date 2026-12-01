@@ -443,7 +443,10 @@ export interface QrReport {
   to: string;
   locations: QrReportLocationRow[];
   daily: QrLocationDaily[];
-  topImages: Array<{ stock_ref: number; image_id: string | null; scans: number; orders: number }>;
+  topImages: Array<{ stock_ref: number; image_id: string | null; scans: number; orders: number; title: string | null; thumb: string | null; breed: string | null; animal: string | null }>;
+  byBreed?: Array<{ breed: string; animal: string | null; designs: number; scans: number; orders: number }>;
+  totalScans?: number;
+  scansTruncated?: boolean;
 }
 
 export type AppSettingsMap = Record<string, { value: any; description: string | null; updated_at: string | null }>;

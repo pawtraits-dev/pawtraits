@@ -84,22 +84,65 @@ export default function QrReportPage() {
       </Card>
 
       <Card>
+        <CardHeader><CardTitle className="text-lg">Scans by breed</CardTitle></CardHeader>
+        <CardContent>
+          {!data?.byBreed?.length ? <p className="text-gray-500 text-sm">No scans in this period.</p> : (
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">Breed</th><th className="text-right">Designs</th><th className="text-right">Scans</th><th className="text-right">Orders</th><th className="text-right">Conversion</th></tr></thead>
+              <tbody>
+                {data.byBreed.map(r => (
+                  <tr key={`${r.breed}|${r.animal ?? ''}`} className="border-b last:border-0">
+                    <td className="py-2">{r.breed}{r.animal && <span className="ml-2 text-xs text-gray-500">{r.animal === 'cat' ? 'Cat' : r.animal === 'dog' ? 'Dog' : r.animal}</span>}</td>
+                    <td className="text-right">{r.designs}</td>
+                    <td className="text-right">{r.scans}</td>
+                    <td className="text-right">{r.orders}</td>
+                    <td className="text-right">{pct(r.orders, r.scans)}</td>
+                  </tr>
+                ))}
+                <tr className="font-medium">
+                  <td className="py-2">Total</td>
+                  <td className="text-right">{data.byBreed.reduce((n, r) => n + r.designs, 0)}</td>
+                  <td className="text-right">{data.byBreed.reduce((n, r) => n + r.scans, 0)}</td>
+                  <td className="text-right">{data.byBreed.reduce((n, r) => n + r.orders, 0)}</td>
+                  <td className="text-right">{pct(data.byBreed.reduce((n, r) => n + r.orders, 0), data.byBreed.reduce((n, r) => n + r.scans, 0))}</td>
+                </tr>
+              </tbody>
+            </table>
+          )}
+          {data?.scansTruncated && <p className="mt-2 text-xs text-amber-700">Over 20,000 scans in this period: only the first 20,000 are counted. Choose a shorter period for exact totals.</p>}
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardHeader><CardTitle className="text-lg">Most scanned images</CardTitle></CardHeader>
         <CardContent>
           {!data?.topImages.length ? <p className="text-gray-500 text-sm">No scans in this period.</p> : (
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">Ref</th><th className="text-right">Scans</th><th className="text-right">Orders</th></tr></thead>
+              <thead><tr className="text-left text-gray-500 border-b"><th className="py-2 w-16"></th><th>Design</th><th>Breed</th><th className="text-right">Scans</th><th className="text-right">Orders</th><th></th></tr></thead>
               <tbody>
                 {data.topImages.map(r => (
-                  <tr key={r.stock_ref} className="border-b last:border-0">
-                    <td className="py-2 font-mono">{r.stock_ref}{!r.image_id && <span className="ml-2 text-xs text-red-600">(image missing)</span>}</td>
+                  <tr key={r.stock_ref} className="border-b last:border-0 align-middle">
+                    <td className="py-2">
+                      {r.thumb
+                        ? <img src={r.thumb} alt="" width={45} height={60} loading="lazy" className="h-[60px] w-[45px] rounded object-cover bg-gray-100" />
+                        : <div className="h-[60px] w-[45px] rounded bg-gray-100" />}
+                    </td>
+                    <td className="py-2 pr-2">
+                      <div className="font-medium">{r.title ?? <span className="text-red-600">Design missing</span>}</div>
+                      <div className="font-mono text-xs text-gray-500">Ref {r.stock_ref}</div>
+                    </td>
+                    <td className="pr-2">{r.breed ?? <span className="text-gray-400">—</span>}{r.animal && <span className="ml-1 text-xs text-gray-500">({r.animal === 'cat' ? 'Cat' : r.animal === 'dog' ? 'Dog' : r.animal})</span>}</td>
                     <td className="text-right">{r.scans}</td>
                     <td className="text-right">{r.orders}</td>
+                    <td className="text-right whitespace-nowrap">
+                      {r.image_id && r.title && <a href={`/customise/${r.image_id}`} target="_blank" rel="noopener noreferrer" className="text-purple-700 hover:underline">View design ↗</a>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
+          {data && data.topImages.length >= 50 && <p className="mt-2 text-xs text-gray-500">Showing the 50 most scanned designs. Scans by breed counts all of them.</p>}
         </CardContent>
       </Card>
     </div>
