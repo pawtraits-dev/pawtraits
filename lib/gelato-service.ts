@@ -6,6 +6,7 @@
  */
 
 import { currencyConverter } from './currency-converter';
+import { fitAddressLines } from '@/lib/shipping/address-lines';
 
 export interface GelatoAddress {
   firstName: string;
@@ -836,82 +837,8 @@ export class GelatoService {
     addressLine1: string;
     addressLine2: string;
   } {
-    const MAX_LENGTH = 35;
-
-    // Trim inputs
-    line1 = line1.trim();
-    line2 = line2.trim();
-
-    // If line1 is within limits, return as-is
-    if (line1.length <= MAX_LENGTH) {
-      return {
-        addressLine1: line1,
-        addressLine2: line2.substring(0, MAX_LENGTH) // Ensure line2 is also within limits
-      };
-    }
-
-    console.warn(`⚠️ Address line 1 exceeds 35 characters (${line1.length}). Attempting to split...`);
-
-    // Try to split at common delimiters (comma, apartment indicators, etc.)
-    const splitPoints = [
-      { regex: /,\s+/, priority: 1 }, // Split at comma
-      { regex: /\s+(Apt|Apartment|Unit|Suite|Ste|#)\s+/i, priority: 2 }, // Split at apartment indicators
-      { regex: /\s+Floor\s+/i, priority: 3 }, // Split at Floor
-      { regex: /\s+Building\s+/i, priority: 4 } // Split at Building
-    ];
-
-    let bestSplit: { part1: string; part2: string } | null = null;
-
-    // Try each split point
-    for (const { regex } of splitPoints) {
-      const match = line1.match(regex);
-      if (match && match.index !== undefined) {
-        const splitIndex = match.index + match[0].length;
-        const part1 = line1.substring(0, splitIndex).trim();
-        const part2 = line1.substring(splitIndex).trim();
-
-        // Check if part1 fits within the limit
-        if (part1.length <= MAX_LENGTH && part1.length > 0) {
-          bestSplit = { part1, part2 };
-          console.log(`✅ Split address at delimiter: "${part1}" | "${part2}"`);
-          break;
-        }
-      }
-    }
-
-    // If no good split point found, split at last space before 35 chars
-    if (!bestSplit) {
-      const lastSpaceIndex = line1.substring(0, MAX_LENGTH).lastIndexOf(' ');
-      if (lastSpaceIndex > 0) {
-        const part1 = line1.substring(0, lastSpaceIndex).trim();
-        const part2 = line1.substring(lastSpaceIndex).trim();
-        bestSplit = { part1, part2 };
-        console.log(`⚠️ Split address at space: "${part1}" | "${part2}"`);
-      } else {
-        // No space found - hard truncate (last resort)
-        const part1 = line1.substring(0, MAX_LENGTH).trim();
-        const part2 = line1.substring(MAX_LENGTH).trim();
-        bestSplit = { part1, part2 };
-        console.error(`❌ Hard truncated address: "${part1}" | "${part2}"`);
-      }
-    }
-
-    // Combine with existing line2 if present
-    let finalLine2 = bestSplit.part2;
-    if (line2) {
-      finalLine2 = `${bestSplit.part2}, ${line2}`;
-    }
-
-    // Ensure line2 also fits within limits
-    if (finalLine2.length > MAX_LENGTH) {
-      console.warn(`⚠️ Address line 2 exceeds 35 characters after split (${finalLine2.length}). Truncating...`);
-      finalLine2 = finalLine2.substring(0, MAX_LENGTH).trim();
-    }
-
-    return {
-      addressLine1: bestSplit.part1,
-      addressLine2: finalLine2
-    };
+    // Shared with the checkout check (lib/shipping/address-lines.ts), so an address the checkout accepts always fits
+    return fitAddressLines(line1, line2);
   }
 
   /**

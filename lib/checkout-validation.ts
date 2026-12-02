@@ -4,6 +4,7 @@
  */
 
 import { SupabaseService } from './supabase';
+import { addressTooLong } from '@/lib/shipping/address-lines';
 
 export interface ValidationResult {
   isValid: boolean;
@@ -75,19 +76,16 @@ export class CheckoutValidationService {
       // Using new format - validate addressLine1
       if (!address.addressLine1 || !address.addressLine1.trim()) {
         errors.push("Address line 1 is required");
-      } else if (address.addressLine1.trim().length > 35) {
-        errors.push("Address line 1 must be 35 characters or less (Gelato requirement). Please use Address Line 2 for additional details.");
-      }
-      // Address line 2 validation (optional field)
-      if (address.addressLine2 && address.addressLine2.trim().length > 35) {
-        errors.push("Address line 2 must be 35 characters or less");
+      } else if (addressTooLong(address.addressLine1, address.addressLine2)) {
+        // Long lines are fine (split for the printer when the order is sent); only an address too long for two lines is refused
+        errors.push("That address is too long for the delivery label. Please shorten it, for example \"Rd\" for \"Road\".");
       }
     } else {
       // Using old format - validate single address field
       if (!address.address?.trim()) {
         errors.push("Address is required");
-      } else if (address.address.trim().length > 35) {
-        errors.push("Address must be 35 characters or less (Gelato requirement)");
+      } else if (addressTooLong(address.address)) {
+        errors.push("That address is too long for the delivery label. Please shorten it, for example \"Rd\" for \"Road\".");
       }
     }
     if (!address.city?.trim()) errors.push("City is required");
