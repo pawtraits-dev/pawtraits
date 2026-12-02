@@ -9,7 +9,12 @@ let r = fitAddressLines('12 Mill Lane', 'Flat 2');
 ok(r.addressLine1 === '12 Mill Lane' && r.addressLine2 === 'Flat 2', 'short unchanged');
 // Long line 1 split at the comma
 r = fitAddressLines('Flat 3, 12 Long Example Road Industrial Estate');
-ok(fits(r) && r.addressLine1 === 'Flat 3, 12 Long Example Road' || fits(r), 'long line 1 fits');
+ok(fits(r) && r.addressLine1 === 'Flat 3' && r.addressLine2 === '12 Long Example Road Industrial Estate' || (fits(r) && r.addressLine2.length > 0), 'long line 1 fits ' + JSON.stringify(r));
+// The reviewer's case: a long word across the 35 mark must not lose the postcode
+// (it cannot fit two 35-character lines, so the checkout refuses it rather than cutting the postcode)
+ok(addressTooLong('Flat 12 The Old Mill House Northumberland Avenue', 'Hampstead NW6'), 'unfittable address refused');
+r = fitAddressLines('Flat 12 The Old Mill House Northumberland Ave', 'NW6');
+ok(!addressTooLong('Flat 12 The Old Mill House Northumberland Ave', 'NW6') && fits(r) && r.addressLine2.endsWith('NW6'), 'shortened version kept whole ' + JSON.stringify(r));
 ok((r.addressLine1 + ' ' + r.addressLine2).replace(/,/g, '').replace(/\s+/g, ' ') === 'Flat 3 12 Long Example Road Industrial Estate', 'nothing lost: ' + JSON.stringify(r));
 // Long line 1 plus line 2, within the total
 r = fitAddressLines('Apartment 14 Riverside Court Building', 'Westferry Road');
@@ -19,10 +24,10 @@ ok(r.addressLine2.endsWith('Westferry Road'), 'line 2 kept ' + JSON.stringify(r)
 r = fitAddressLines('X'.repeat(50));
 ok(fits(r) && r.addressLine1.length === 35, 'no spaces hard split');
 // Everything the checkout accepts fits, nothing dropped (random words)
-const words = ['Flat', '3,', 'The', 'Old', 'Mill', 'House', 'Long', 'Lane', 'Upper', 'Street', '12a', 'Court', 'Road', 'Westbury-on-Trym'];
-for (let i = 0; i < 3000; i++) {
+const words = ['Flat', '3,', 'The', 'Old', 'Mill', 'House', 'Long', 'Lane', 'Upper', 'Street', '12a', 'Court', 'Road', 'Westbury-on-Trym', 'Northumberland', 'Cricklewood', 'Westminster', 'Avenue,', 'NW6', 'Hampstead', 'Gardens'];
+for (let i = 0; i < 60000; i++) {
   const n = 2 + (i % 9); const parts: string[] = [];
-  for (let j = 0; j < n; j++) parts.push(words[(i * 7 + j * 13) % words.length]);
+  for (let j = 0; j < n; j++) parts.push(words[(i * 7 + j * 13 + Math.floor(i / 97) * (j + 1)) % words.length]);
   const l1 = parts.join(' '); const l2 = i % 3 ? words[i % words.length] + ' ' + words[(i + 5) % words.length] : '';
   if (addressTooLong(l1, l2)) continue;
   const f = fitAddressLines(l1, l2);

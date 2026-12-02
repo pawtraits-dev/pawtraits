@@ -17,27 +17,43 @@ export function combinedAddress(line1: unknown, line2?: unknown): string {
   return [clean(line1), clean(line2)].filter(Boolean).join(', ');
 }
 
-/** True when the address is too long to fit Gelato's two lines (the only case the checkout refuses) */
-export function addressTooLong(line1: unknown, line2?: unknown): boolean {
-  return combinedAddress(line1, line2).length > ADDRESS_TOTAL_MAX;
-}
-
 /**
  * Two lines of at most 35 characters each. Lines that already fit are returned unchanged. Otherwise the combined
- * text is split at the last ", " or space that keeps line 1 within 35 characters, and the rest becomes line 2
- * (cut at 35 only if the address was longer than the checkout allows, e.g. an old order).
+ * text is split at a ", " or a space so that BOTH lines fit (a comma preferred, then the latest space). Only when no
+ * such split exists (an address the checkout refuses, e.g. an old order) is the text cut at 35 characters.
  */
 export function fitAddressLines(line1: unknown, line2?: unknown): { addressLine1: string; addressLine2: string } {
   const a = clean(line1);
   const b = clean(line2);
   if (a.length <= ADDRESS_LINE_MAX && b.length <= ADDRESS_LINE_MAX) return { addressLine1: a, addressLine2: b };
   const all = combinedAddress(a, b);
+  const candidates: Array<{ first: string; rest: string; comma: boolean; at: number }> = [];
+  for (let i = 1; i < all.length && i <= ADDRESS_LINE_MAX + 1; i++) {
+    if (all[i] !== ' ') continue;
+    const comma = all[i - 1] === ',';
+    const first = all.slice(0, comma ? i - 1 : i).trim();
+    const rest = all.slice(i + 1).trim();
+    if (first && first.length <= ADDRESS_LINE_MAX && rest.length <= ADDRESS_LINE_MAX) candidates.push({ first, rest, comma, at: i });
+  }
+  if (candidates.length) {
+    const best = candidates.filter(c => c.comma).pop() || candidates[candidates.length - 1];
+    return { addressLine1: best.first, addressLine2: best.rest };
+  }
+  // No split keeps every word (refused at checkout): cut as gently as possible
   const head = all.slice(0, ADDRESS_LINE_MAX + 1);
-  let cut = head.lastIndexOf(', ');
-  let skip = 2;
-  if (cut <= 0 || all.length - cut - skip > ADDRESS_LINE_MAX) { cut = head.lastIndexOf(' '); skip = 1; }
-  if (cut <= 0) { cut = ADDRESS_LINE_MAX; skip = 0; }
-  const first = all.slice(0, cut).replace(/,$/, '').trim();
-  const rest = all.slice(cut + skip).trim().slice(0, ADDRESS_LINE_MAX).trim();
-  return { addressLine1: first, addressLine2: rest };
+  let cut = head.lastIndexOf(' ');
+  if (cut <= 0) cut = ADDRESS_LINE_MAX;
+  return {
+    addressLine1: all.slice(0, cut).replace(/,$/, '').trim(),
+    addressLine2: all.slice(cut).trim().slice(0, ADDRESS_LINE_MAX).trim(),
+  };
+}
+
+/** True when the address cannot be fitted into Gelato's two 35-character lines without losing anything (the only case the checkout refuses) */
+export function addressTooLong(line1: unknown, line2?: unknown): boolean {
+  const all = combinedAddress(line1, line2);
+  if (all.length > ADDRESS_TOTAL_MAX) return true;
+  const f = fitAddressLines(line1, line2);
+  const norm = (s: string) => s.replace(/[,\s]/g, '');
+  return norm(f.addressLine1 + f.addressLine2) !== norm(all);
 }
