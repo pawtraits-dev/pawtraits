@@ -329,6 +329,9 @@ function SalesPicker({ onAdd }: { onAdd: (rows: { image_id: string; size: Size; 
   );
 }
 
+/** The most designs "Tick all" will select at once (a big collection should be added in parts) */
+const MAX_TICK_ALL = 500;
+
 function CataloguePicker({ onAdd }: { onAdd: (rows: { image_id: string; size: Size; quantity: number; title: string; thumb: string | null }[]) => void }) {
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
@@ -353,6 +356,27 @@ function CataloguePicker({ onAdd }: { onAdd: (rows: { image_id: string; size: Si
   const pageDesigns = data?.designs ?? [];
   const allOnPage = pageDesigns.length > 0 && pageDesigns.every(d => picked.has(d.id));
   const togglePage = () => setPicked(m => { const n = new Map(m); for (const d of pageDesigns) { if (allOnPage) n.delete(d.id); else n.set(d.id, d); } return n; });
+
+  // Tick every design matching the current search and filters (e.g. a whole collection), page by page
+  const [tickingAll, setTickingAll] = useState(false);
+  const total = data?.total ?? 0;
+  const canTickAll = total > (data?.pageSize ?? 36) && total <= MAX_TICK_ALL;
+  const tickAll = async () => {
+    setTickingAll(true);
+    try {
+      const found: { id: string; title: string; thumb: string | null }[] = [];
+      for (let pg = 0; pg * (data?.pageSize ?? 36) < total && pg < 50; pg++) {
+        const qs = new URLSearchParams({ q, page: String(pg) });
+        for (const [k, v] of Object.entries(filters)) if (v) qs.set(k, v);
+        if (origin !== 'all') qs.set('origin', origin);
+        const d = await api<any>(`/api/admin/stock/trade-orders/designs?${qs}`);
+        found.push(...(d.designs ?? []));
+        if (!d.designs?.length) break;
+      }
+      setPicked(m => { const n = new Map(m); for (const d of found) n.set(d.id, d); return n; });
+    } catch { /* leave the selection as it was */ }
+    setTickingAll(false);
+  };
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -410,6 +434,7 @@ function CataloguePicker({ onAdd }: { onAdd: (rows: { image_id: string; size: Si
       {data && <p className="mt-1 text-[11px] text-gray-500">{data.total} design{data.total === 1 ? '' : 's'}{Object.values(filters).some(Boolean) ? <> · <button onClick={() => { setFilters({ layout: '', collection: '', animal: '', breed: '', ordered: '' }); setPage(0); }} className="text-purple-700 underline">clear filters</button></> : null}</p>}
       <div className="mt-2 flex items-center gap-3 text-xs">
         {pageDesigns.length > 0 && <button onClick={togglePage} className="text-purple-700 underline">{allOnPage ? 'Untick this page' : 'Tick all on this page'}</button>}
+        {canTickAll && <button onClick={tickAll} disabled={tickingAll} className="text-purple-700 underline disabled:opacity-50">{tickingAll ? 'Ticking…' : `Tick all ${total}`}</button>}
         {picked.size > 0 && <button onClick={() => setPicked(new Map())} className="text-gray-600 underline">Clear selection</button>}
       </div>
       <ul className="mt-2 grid max-h-72 grid-cols-4 gap-2 overflow-y-auto sm:grid-cols-6">
