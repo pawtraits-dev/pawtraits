@@ -138,7 +138,7 @@ export class ClaudeCompositionAnalyzer {
       // Call Claude API
       const response = await createWithUsage(this.anthropic, { feature: 'composition-analysis' }, {
         model: 'claude-sonnet-5-5',
-        max_tokens: 2500,
+        max_tokens: 8000, // Sonnet 5.5 writes longer answers than 4.5 did; 2,500 cut the JSON off mid-string
         messages: [
           {
             role: 'user',
@@ -192,7 +192,7 @@ export class ClaudeCompositionAnalyzer {
       // Call Claude API
       const response = await createWithUsage(this.anthropic, { feature: 'composition-analysis' }, {
         model: 'claude-sonnet-5-5',
-        max_tokens: 2500,
+        max_tokens: 8000, // Sonnet 5.5 writes longer answers than 4.5 did; 2,500 cut the JSON off mid-string
         messages: [
           {
             role: 'user',
@@ -390,6 +390,10 @@ CRITICAL REQUIREMENTS:
   private parseResponse(response: Anthropic.Messages.Message): CompositionAnalysisResponse {
     try {
       // Extract text content
+      // The answer was cut off at the token limit: the JSON is incomplete, so say so plainly
+      if ((response as any).stop_reason === 'max_tokens') {
+        throw new Error('The analysis was too long and was cut off. Please try again.');
+      }
       const textContent = response.content.find(block => block.type === 'text');
       if (!textContent || textContent.type !== 'text') {
         throw new Error('No text content in Claude response');
@@ -408,6 +412,13 @@ CRITICAL REQUIREMENTS:
       // Log raw JSON for debugging (first 500 chars and last 500 chars)
       console.log('📄 [Claude Analyzer] Raw JSON preview (first 500 chars):', jsonText.substring(0, 500));
       console.log('📄 [Claude Analyzer] Raw JSON preview (last 500 chars):', jsonText.substring(Math.max(0, jsonText.length - 500)));
+
+      // Keep only the JSON object (a newer model may add a sentence before or after it)
+      const firstBrace = jsonText.indexOf('{');
+      const lastBrace = jsonText.lastIndexOf('}');
+      if (firstBrace > 0 || (lastBrace >= 0 && lastBrace < jsonText.length - 1)) {
+        if (firstBrace >= 0 && lastBrace > firstBrace) jsonText = jsonText.slice(firstBrace, lastBrace + 1);
+      }
 
       // Parse JSON
       let parsed;
