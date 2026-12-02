@@ -1238,7 +1238,7 @@ page: ${typeof window !== 'undefined' ? window.location.host : ''}`}
                 </div>
                 {multibuySaving > 0 && (
                   <div className="flex justify-between text-green-700">
-                    <span>{multibuyLineLabel(multibuy.printCount, multibuy.pctTiers)}</span>
+                    <span>{multibuyLineLabel(multibuy.printCount, multibuy.pctTiers, multibuy.limited)}</span>
                     <span className="font-medium">&minus;£{multibuySaving.toFixed(2)}</span>
                   </div>
                 )}
@@ -1287,7 +1287,8 @@ page: ${typeof window !== 'undefined' ? window.location.host : ''}`}
                     <Link href={createAccountForReferral} className="font-medium text-purple-700 underline">Create an account to get {formatPct(rates.friendPct)} off your first order.</Link>
                   </p>
                 )}
-                {choice.applied === 'multibuy' && offeredRate > 0 && (
+                {/* Only when a valid friend's code was offered and lost; a partner's own 20% has no code, so nothing is said */}
+                {choice.applied === 'multibuy' && !isPartnerUser && referralOk && (
                   <p role="status" className="text-sm text-gray-700">{MULTIBUY_BIGGER_NOTICE}</p>
                 )}
                 {!askToCreateAccount && referralNotice && (

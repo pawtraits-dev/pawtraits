@@ -25,13 +25,15 @@ export default function GuestAndStallSettingsPage() {
   }
   useEffect(() => { load(); }, []);
 
-  async function save(key: string, value: any) {
+  /** Saves one setting and reloads the figures; true when it saved, false (with the error on screen) when it did not. */
+  async function save(key: string, value: any): Promise<boolean> {
     setSaving(key); setMsg(null);
     const result = await adminService.updateAppSetting(key, value);
     setSaving(null);
-    if (!result.ok) { setMsg({ type: 'err', text: result.error }); return; }
+    if (!result.ok) { setMsg({ type: 'err', text: result.error }); return false; }
     setMsg({ type: 'ok', text: 'Saved — takes effect within a minute.' });
-    load();
+    await load();
+    return true;
   }
 
   const pounds = (p: number) => (p / 100).toFixed(2);
@@ -119,7 +121,8 @@ export default function GuestAndStallSettingsPage() {
               const next = { '2': Number(v['2']) || 0, '3': Number(v['3']) || 0 };
               // Save the limit first, then the percentages (which reload the page's figures)
               const cap = Math.max(0, Math.round(Number(draft.multibuy_cap_pence) || 0));
-              if (cap !== (settings.multibuy_cap_pence?.value ?? 0)) await save('multibuy_cap_pence', cap);
+              // If the limit does not save, stop: the error stays on screen and the percentages are not saved
+              if (cap !== (settings?.multibuy_cap_pence?.value ?? 0) && !(await save('multibuy_cap_pence', cap))) return;
               await save('multibuy_pct', next['2'] === 0 && next['3'] === 0 ? {} : next);
             }}>Save multi-buy saving</Button>
           </div>

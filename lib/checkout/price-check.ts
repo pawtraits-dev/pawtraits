@@ -127,12 +127,44 @@ export interface PriceCheckResult {
   /** The multi-buy saving APPLIED (stall and online prints together), in pence; 0 when a bigger referral or partner discount was used instead */
   multibuy: number;
   reason?: string;
-  /** What the server confirmed about the referral code: always present. `discount` is pence off the goods, the server's own figure. */
+  /** What the server confirmed about the referral code AFTER the choice: always present. `discount` is pence off the goods, the server's own figure (0, and not applied, when the multi-buy won). */
   referral: ReferralOutcome;
+  /** The multi-buy saving the server works out, whichever discount won, in pence */
+  multibuyCandidate: number;
+  /** The confirmed referral outcome BEFORE the choice, with its pence discount on the whole goods; `ownerCustomerId` and `applied` are kept as confirmed */
+  referralCandidate: ReferralOutcome;
 }
 
 export interface ReferralOutcome { applied: boolean; discount: number; ownerCustomerId: string | null; reason: string }
 const NO_REFERRAL: ReferralOutcome = { applied: false, discount: 0, ownerCustomerId: null, reason: 'no code' };
+
+/**
+ * Pure: what to record on the order when the server has confirmed both options (see runPriceCheck's two candidates).
+ * The order records what the BROWSER actually applied, never more than the server's own figure for it:
+ *  - browser applied only the multi-buy: that, capped at the server's multi-buy figure (no referral);
+ *  - browser applied only the referral: that, capped at the server's referral figure, and only if the referral was confirmed (no multi-buy);
+ *  - browser claims both: only the server's choice, each capped at the browser's claim (the price check has already flagged the amount);
+ *  - browser claims neither: nothing.
+ * `serverChoice` is which one the server applied to its own floor ('none' when neither saved anything).
+ */
+export function recordedDiscounts(input: {
+  browserMultibuy: number | null | undefined;
+  browserReferral: number | null | undefined;
+  serverChoice: 'multibuy' | 'referral' | 'none';
+  multibuyCandidate: number;
+  referralCandidate: ReferralOutcome;
+}): { multibuyPence: number; useReferral: boolean; referralPence: number } {
+  const clean = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0);
+  const bm = clean(input.browserMultibuy), br = clean(input.browserReferral);
+  const multibuyOk = Math.min(bm, clean(input.multibuyCandidate));
+  const referralOk = input.referralCandidate && input.referralCandidate.applied ? Math.min(br, clean(input.referralCandidate.discount)) : 0;
+  let useMultibuy = bm > 0 && br === 0;
+  let useReferral = br > 0 && bm === 0;
+  if (bm > 0 && br > 0) { useMultibuy = input.serverChoice === 'multibuy'; useReferral = input.serverChoice === 'referral'; }
+  const multibuyPence = useMultibuy ? multibuyOk : 0;
+  const referralPence = useReferral ? referralOk : 0;
+  return { multibuyPence, useReferral: referralPence > 0, referralPence };
+}
 
 /** Pence off the goods for a referral rate: the same base and rounding as evaluatePriceCheck uses for the amount required. */
 export function referralDiscountPence(goodsFloor: number, discountRate: number): number {
@@ -224,7 +256,7 @@ export async function loadProductFacts(
 }
 
 export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheckResult> {
-  const base = { required: 0, floor: 0, paidForGoods: 0, discountRate: 0, rewardsAllowed: 0, shipping: 0, multibuy: 0, referral: NO_REFERRAL };
+  const base = { required: 0, floor: 0, paidForGoods: 0, discountRate: 0, rewardsAllowed: 0, shipping: 0, multibuy: 0, referral: NO_REFERRAL, multibuyCandidate: 0, referralCandidate: NO_REFERRAL };
   try {
     const db = serviceClient();
     const items = body.cartItems || [];
@@ -311,8 +343,19 @@ export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheck
       pctTiers: body.multibuyPct || [], capPence: body.multibuyCapPence || 0, referralRate: offeredRate,
     });
     const multibuy = choice.multibuyPence;
+    // Both candidates, before the choice, so the order can record what the browser actually applied (recordedDiscounts)
+    const multibuyCandidate = chooseDiscount({
+      printsSubtotalPence: printSubtotal, goodsSubtotalPence: catalogueFloor + body.stallTotal,
+      pctTiers: body.multibuyPct || [], printCount, capPence: body.multibuyCapPence || 0, referralRate: 0,
+    }).multibuyPence;
+    const referralCandidate: ReferralOutcome = referral.applied
+      ? { ...referral, discount: referralDiscountPence(catalogueFloor + body.stallTotal, offeredRate) }
+      : referral;
     if (referral.applied) {
-      // The multi-buy won: no referral discount on this order, so none is recorded and a friend's first-order discount is not used up
+      // The multi-buy won: this order's price has no referral discount, so the referral outcome here is 'not applied' (the candidate
+      // above keeps the confirmed figure in case the browser applied the referral). Whether a friend's first-order discount is used up
+      // depends on the code: a PARTNER code is not used up (referralEligible only counts earlier orders with a discount), but for a
+      // CUSTOMER code lib/referrals/eligibility.ts counts any earlier paid order, so this first order uses it up whatever discount applied.
       referral = choice.applied === 'referral'
         ? { ...referral, discount: choice.referralPence }
         : { ...NO_REFERRAL, reason: choice.applied === 'multibuy' ? 'multi-buy saving is bigger' : 'no saving' };
@@ -326,7 +369,7 @@ export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheck
     }
 
     const verdict = evaluatePriceCheck({ amount: body.amount, goodsFloor: floor, shipping, discountRate, rewardsAllowed });
-    const result: PriceCheckResult = { ...verdict, floor, discountRate, rewardsAllowed, shipping, multibuy, referral };
+    const result: PriceCheckResult = { ...verdict, floor, discountRate, rewardsAllowed, shipping, multibuy, referral, multibuyCandidate, referralCandidate };
 
     // A product with no current price in this currency cannot be priced by the server:
     // never better than "low", so the order is looked at before anything is printed.

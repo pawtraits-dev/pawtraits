@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { basketPrintSummary, multibuyMessage, multibuySavingPence, type MultibuyPctTier } from '@/lib/stall/multibuy';
+import { basketPrintSummary, multibuyLimited, multibuyMessage, multibuySavingPence, type MultibuyPctTier } from '@/lib/stall/multibuy';
 
 interface Cfg { pctTiers: MultibuyPctTier[]; capPence: number; printMedia: string[] }
 const OFF: Cfg = { pctTiers: [], capPence: 0, printMedia: [] };
@@ -52,6 +52,8 @@ export function useStallMultibuy(items: Array<{ productId?: string | null; quant
       pctTiers, capPence, printMedia,
       printCount: count, printsSubtotalPence: subtotalPence, stallCount,
       savingPence: multibuySavingPence(count, subtotalPence, pctTiers, capPence),
+      /** The limit cut the saving below the tier percentage (the line label then shows no percent) */
+      limited: multibuyLimited(count, subtotalPence, pctTiers, capPence),
       message: multibuyMessage(count, pctTiers, subtotalPence, capPence, stallCount > 0),
     };
   }, [items, pctTiers, capPence, printMedia]);

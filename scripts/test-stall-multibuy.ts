@@ -7,10 +7,10 @@
 import assert from 'node:assert/strict';
 import {
   multibuySavingPence as save, multibuyPctFor, nextMultibuyStep as next, parseMultibuyConfig, validateMultibuyPct, validateMultibuyCap,
-  multibuyMessage as msg, multibuyLineLabel, basketStallSummary as basket, chooseDiscount, multibuyCeilingPence, MULTIBUY_BIGGER_NOTICE,
+  multibuyMessage as msg, multibuyLineLabel, basketStallSummary as basket, chooseDiscount, multibuyCeilingPence, MULTIBUY_BIGGER_NOTICE, multibuyLimited,
   DEFAULT_MULTIBUY_PCT, DEFAULT_MULTIBUY_PENCE, validateMultibuyPence,
 } from '../lib/stall/multibuy';
-import { evaluatePriceCheck as evalCheck, goodsFloorPence, loadProductFacts, applyDiscountChoice, PARTNER_DISCOUNT_RATE } from '../lib/checkout/price-check';
+import { evaluatePriceCheck as evalCheck, goodsFloorPence, loadProductFacts, recordedDiscounts, applyDiscountChoice, PARTNER_DISCOUNT_RATE } from '../lib/checkout/price-check';
 import { SETTING_DEFAULTS, validateSetting, multibuyConfigFromReads } from '../lib/app-settings';
 import { resolveStallSize } from '../lib/stall/offer';
 import { orderMultibuyPence, basketPrintSummary, serverPrintSummary, parseMultibuyPrintMedia, validateMultibuyPrintMedia, isMultibuyPrintProduct, DEFAULT_MULTIBUY_PRINT_MEDIA } from '../lib/stall/multibuy';
@@ -104,7 +104,16 @@ eq(msg(2, T, sub(2), 0, true), "You're saving 10% (£5). Add a third print and s
 eq(msg(3, T, sub(3), 0, true), "Multi-buy: you're saving 15% (£11.25).", 'stall wording for 3 has no sticker line');
 eq(msg(2, [], sub(2), 0, true), null, 'off: no note');
 eq(msg(1, parseMultibuyConfig({ '2': 12, '3': 20 }, 0).pctTiers, sub(1), 0, false), 'Add another print and save 12%.', 'percent follows the setting');
-eq(msg(3, T, 100000, 5000, false), "Multi-buy: you're saving 15% (£50).", 'the £ amount is the capped saving');
+eq(msg(3, T, 100000, 5000, false), "Multi-buy: you're saving £50.", 'the limit cut the saving: £ amount only, no percent');
+eq(msg(3, T, 100000, 15000, false), "Multi-buy: you're saving 15% (£150).", 'a limit that did not bite: wording unchanged');
+eq(msg(3, T, 100000, 20000, false), "Multi-buy: you're saving 15% (£150).", 'a limit above the saving: wording unchanged');
+eq(msg(2, T, 100000, 5000, false), "You're saving 10% (£50). Add a third print and save 15%.", 'below the top tier the wording is unchanged');
+eq(multibuyLimited(3, 100000, T, 5000), true, 'limited: the limit cut the saving');
+eq(multibuyLimited(3, 100000, T, 15000), false, 'not limited: limit equals the saving');
+eq(multibuyLimited(3, 100000, T, 0), false, 'not limited: no limit');
+eq(multibuyLimited(1, 100000, T, 5000), false, 'not limited: no saving at 1 print');
+eq(multibuyLineLabel(3, T, true), 'Multi-buy saving', 'label with the limit: no percent');
+eq(multibuyLineLabel(3, T, false), 'Multi-buy saving (15%)', 'label without the limit unchanged');
 eq(msg(3, T, 0, 0, false), null, 'three free prints: nothing saved, nothing to say');
 eq(multibuyLineLabel(2, T), 'Multi-buy saving (10%)', 'summary line at 2 prints');
 eq(multibuyLineLabel(4, T), 'Multi-buy saving (15%)', 'summary line at 4 prints');
@@ -230,6 +239,40 @@ eq(basket([
   eq(multibuyConfigFromReads(row('junk'), none).pctTiers, [], 'unusable percent row = off');
   eq(multibuyConfigFromReads(none, row('junk')).pctTiers, [], 'unusable cap row = off');
   eq(multibuyConfigFromReads(row(null), none).pctTiers, [], 'a stored null percent is unusable = off');
+  // The old fixed-pounds row: switched off before, so deploying must not switch the saving back on
+  eq(multibuyConfigFromReads(none, none, row({})).pctTiers, [], 'new row missing, old row {} = off');
+  eq(multibuyConfigFromReads(none, none, row({ '2': 0, '3': 0 })).pctTiers, [], 'new row missing, old row all 0 = off');
+  eq(multibuyConfigFromReads(none, none, row({ '2': 500, '3': 1500 })), CFG, 'new row missing, old row with amounts = defaults');
+  eq(multibuyConfigFromReads(none, none, row({ '2': 0, '3': 1500 })), CFG, 'new row missing, old row with one amount = defaults');
+  eq(multibuyConfigFromReads(none, none, none), CFG, 'new and old rows missing = defaults');
+  eq(multibuyConfigFromReads(none, none, down).pctTiers, [], 'new row missing, old row read error = off');
+  eq(multibuyConfigFromReads(row({ '2': 7 }), none, row({})).pctTiers, [{ count: 2, pct: 7 }], 'new row present: the old {} row is ignored');
+  eq(multibuyConfigFromReads(row({ '2': 7 }), none, down).pctTiers, [{ count: 2, pct: 7 }], 'new row present: an old-row read error is ignored');
+  eq(multibuyConfigFromReads(none, none, row('junk')), CFG, 'old row unusable (not an object) = defaults');
+}
+
+// What the order records: what the browser actually applied, capped at the server's figures
+{
+  const refOk: { applied: boolean; discount: number; ownerCustomerId: string | null; reason: string } = { applied: true, discount: 700, ownerCustomerId: 'owner-1', reason: 'ok' };
+  const refNo = { applied: false, discount: 0, ownerCustomerId: null, reason: 'no code' };
+  const rd = (browserMultibuy: number, browserReferral: number, serverChoice: 'multibuy' | 'referral' | 'none', multibuyCandidate: number, referralCandidate = refOk) =>
+    recordedDiscounts({ browserMultibuy, browserReferral, serverChoice, multibuyCandidate, referralCandidate });
+  eq(rd(500, 0, 'referral', 500), { multibuyPence: 500, useReferral: false, referralPence: 0 }, 'browser only multi-buy, server chose referral: multi-buy recorded');
+  eq(rd(500, 0, 'multibuy', 500), { multibuyPence: 500, useReferral: false, referralPence: 0 }, 'browser only multi-buy, server chose multi-buy: recorded');
+  eq(rd(0, 700, 'multibuy', 900), { multibuyPence: 0, useReferral: true, referralPence: 700 }, 'browser only referral, server chose multi-buy: referral recorded, owner kept by the candidate');
+  eq(refOk.ownerCustomerId, 'owner-1', 'the referral candidate keeps its owner');
+  eq(rd(0, 700, 'multibuy', 900, refNo), { multibuyPence: 0, useReferral: false, referralPence: 0 }, 'browser only referral, not confirmed: nothing recorded');
+  eq(rd(500, 700, 'multibuy', 900), { multibuyPence: 500, useReferral: false, referralPence: 0 }, 'both claimed, server chose multi-buy: only multi-buy');
+  eq(rd(500, 700, 'referral', 900), { multibuyPence: 0, useReferral: true, referralPence: 700 }, 'both claimed, server chose referral: only referral');
+  eq(rd(500, 700, 'none', 900), { multibuyPence: 0, useReferral: false, referralPence: 0 }, 'both claimed, server chose neither: nothing');
+  eq(rd(0, 0, 'multibuy', 900), { multibuyPence: 0, useReferral: false, referralPence: 0 }, 'neither claimed: nothing recorded');
+  eq(rd(undefined as any, undefined as any, 'multibuy', 900), { multibuyPence: 0, useReferral: false, referralPence: 0 }, 'missing figures: nothing recorded');
+  eq(rd(2000, 0, 'multibuy', 900), { multibuyPence: 900, useReferral: false, referralPence: 0 }, 'multi-buy capped at the server figure');
+  eq(rd(300, 0, 'multibuy', 900), { multibuyPence: 300, useReferral: false, referralPence: 0 }, 'multi-buy capped at the browser claim');
+  eq(rd(0, 2000, 'referral', 0), { multibuyPence: 0, useReferral: true, referralPence: 700 }, 'referral capped at the server figure');
+  eq(rd(0, 300, 'referral', 0), { multibuyPence: 0, useReferral: true, referralPence: 300 }, 'referral capped at the browser claim');
+  eq(rd(2000, 2000, 'referral', 900), { multibuyPence: 0, useReferral: true, referralPence: 700 }, 'both claimed: each capped');
+  eq(rd(500, 0, 'none', 0), { multibuyPence: 0, useReferral: false, referralPence: 0 }, 'server multi-buy figure 0: nothing recorded');
 }
 
 // Basket line sizes: each line is priced at its own size; an unpriced size is refused, never re-priced

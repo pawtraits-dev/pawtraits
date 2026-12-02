@@ -254,15 +254,24 @@ export function multibuyMessage(printCount: number, tiers: MultibuyPctTier[], pr
   const saving = multibuySavingPence(n, printsSubtotalPence, tiers, capPence);
   const step = nextMultibuyStep(n, tiers);
   const scan = hasStall ? ' Scan the sticker on the back of it.' : '';
+  const limited = multibuyLimited(n, printsSubtotalPence, tiers, capPence);
   if (step && saving === 0) return `Add another print and save ${step.nextPct}%.${scan}`;
   if (step) return `You're saving ${pct}% (${pounds(saving)}). Add ${n + 1 in ORDINALS ? `a ${ORDINALS[n + 1]}` : 'another'} print and save ${step.nextPct}%.${scan}`;
-  if (saving > 0) return `Multi-buy: you're saving ${pct}% (${pounds(saving)}).`;
+  if (saving > 0) return limited ? `Multi-buy: you're saving ${pounds(saving)}.` : `Multi-buy: you're saving ${pct}% (${pounds(saving)}).`;
   return null;
 }
 
-/** The summary line label, with the percent that applies (e.g. "Multi-buy saving (10%)"). */
-export function multibuyLineLabel(printCount: number, tiers: MultibuyPctTier[]): string {
-  return `Multi-buy saving (${multibuyPctFor(printCount, tiers)}%)`;
+/** True when the limit (`capPence` above 0) cut the saving below the tier percentage of the counted prints. */
+export function multibuyLimited(printCount: number, printsSubtotalPence: number, tiers: MultibuyPctTier[], capPence: number = 0): boolean {
+  if (!(capPence > 0) || !Number.isFinite(printCount) || !Number.isFinite(printsSubtotalPence)) return false;
+  const subtotal = Math.max(0, Math.round(printsSubtotalPence));
+  const full = Math.min(Math.round(multibuyPctFor(printCount, tiers) * subtotal / 100), subtotal);
+  return multibuySavingPence(printCount, subtotal, tiers, capPence) < full;
+}
+
+/** The summary line label, with the percent that applies (e.g. "Multi-buy saving (10%)"); no percent when the limit cut the saving (`limited`, see multibuyLimited). */
+export function multibuyLineLabel(printCount: number, tiers: MultibuyPctTier[], limited: boolean = false): string {
+  return limited ? 'Multi-buy saving' : `Multi-buy saving (${multibuyPctFor(printCount, tiers)}%)`;
 }
 
 /** Shown under the referral code when the multi-buy saving was bigger and is used instead. */

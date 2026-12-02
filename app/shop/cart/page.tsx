@@ -288,7 +288,7 @@ function ShoppingCartPageContent() {
                 
                 {multibuySaving > 0 && (
                   <div className="flex justify-between text-green-600">
-                    <span>{multibuyLineLabel(multibuy.printCount, multibuy.pctTiers)}</span>
+                    <span>{multibuyLineLabel(multibuy.printCount, multibuy.pctTiers, multibuy.limited)}</span>
                     <span className="font-medium">-£{multibuySaving.toFixed(2)}</span>
                   </div>
                 )}

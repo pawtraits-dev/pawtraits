@@ -105,12 +105,28 @@ export async function referralRates(): Promise<{ friendPct: number; referrerPct:
   return { friendPct: cleanPct(friendPct, SETTING_DEFAULTS.referral_friend_discount_pct), referrerPct: cleanPct(referrerPct, SETTING_DEFAULTS.referral_referrer_credit_pct) };
 }
 
+/** The old fixed-pounds row (`stall_multibuy_pence`) means "off" when it is {} or every amount in it is 0. */
+export function oldMultibuyRowIsOff(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.values(value as Record<string, unknown>).every(v => v === 0);
+}
+
 /**
- * Pure: what a read of the two multi-buy rows means. No row = the defaults (10% / 15%, no cap); a failed read of
- * either, or a stored value that cannot be used = off (never switch a saving on by accident).
+ * Pure: what a read of the multi-buy rows means. No `multibuy_pct` row = the defaults (10% / 15%, no cap), EXCEPT when the
+ * old `stall_multibuy_pence` row exists and is {} (or all 0): the saving was switched off before, so deploying must not
+ * switch it back on; a failed read of that old row (while the new row is missing) also means off. A failed read of the
+ * new rows, or a stored value that cannot be used = off (never switch a saving on by accident).
  */
-export function multibuyConfigFromReads(pct: { data: { value: unknown } | null; error: unknown }, cap: { data: { value: unknown } | null; error: unknown }): MultibuyConfig {
+export function multibuyConfigFromReads(
+  pct: { data: { value: unknown } | null; error: unknown },
+  cap: { data: { value: unknown } | null; error: unknown },
+  oldRow?: { data: { value: unknown } | null; error: unknown },
+): MultibuyConfig {
   if (pct.error || cap.error) return { ...MULTIBUY_OFF };
+  if (!pct.data && oldRow) {
+    if (oldRow.error) return { ...MULTIBUY_OFF };
+    if (oldRow.data && oldMultibuyRowIsOff(oldRow.data.value)) return { ...MULTIBUY_OFF };
+  }
   return parseMultibuyConfig(pct.data ? pct.data.value : undefined, cap.data ? cap.data.value : undefined);
 }
 
@@ -118,11 +134,12 @@ export function multibuyConfigFromReads(pct: { data: { value: unknown } | null; 
 export async function getMultibuyConfig(): Promise<MultibuyConfig> {
   try {
     const db = serviceClient();
-    const [pct, cap] = await Promise.all([
+    const [pct, cap, oldRow] = await Promise.all([
       db.from('app_settings').select('value').eq('key', 'multibuy_pct').maybeSingle(),
       db.from('app_settings').select('value').eq('key', 'multibuy_cap_pence').maybeSingle(),
+      db.from('app_settings').select('value').eq('key', 'stall_multibuy_pence').maybeSingle(),
     ]);
-    return multibuyConfigFromReads(pct, cap);
+    return multibuyConfigFromReads(pct, cap, oldRow);
   } catch (e) {
     console.warn('app_settings read failed for the multi-buy settings, multi-buy off', e);
     return { ...MULTIBUY_OFF };

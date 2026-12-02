@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { redemptionToRecord, referralToRecord } from '@/lib/commissions/credit-balance';
+import { redemptionToRecord } from '@/lib/commissions/credit-balance';
 import { createPaymentIntent } from '@/lib/stripe-server';
 import { getSupabaseClient } from '@/lib/supabase-client';
 import { checkoutValidation } from '@/lib/checkout-validation';
@@ -11,7 +11,7 @@ import { isStallProductId, stallSizeFromProductId } from '@/lib/cart/items';
 import { getStallOffer } from '@/lib/stall/offer';
 import { getMultibuyConfig, getMultibuyPrintMedia } from '@/lib/app-settings';
 import { multibuyCeilingPence } from '@/lib/stall/multibuy';
-import { runPriceCheck, invalidCartLine } from '@/lib/checkout/price-check';
+import { runPriceCheck, invalidCartLine, recordedDiscounts } from '@/lib/checkout/price-check';
 import { framedLineProblem } from '@/lib/frames/server';
 
 interface CreatePaymentIntentRequest {
@@ -102,10 +102,10 @@ export async function POST(request: NextRequest) {
       console.error('PaymentIntent validation failed:', {
         receivedData: {
           amount: body.amount,
-          customerEmail: body.customerEmail,
-          customerName: body.customerName,
+          hasCustomerEmail: !!body.customerEmail,
+          hasCustomerName: !!body.customerName,
           cartItemsLength: body.cartItems?.length,
-          shippingAddress: body.shippingAddress
+          shippingCountry: body.shippingAddress?.country   // the address itself can hold a client's email, so it is not logged
         },
         validationErrors
       });
@@ -307,25 +307,31 @@ export async function POST(request: NextRequest) {
     });
     const enforcePriceCheck = process.env.PRICE_CHECK_MODE !== 'log';
     metadata.priceCheck = priceCheck.status;
-    // If the check could not run, the payment is allowed as before: record what the browser says it took off, capped at the
-    // top percentage of the goods it states (and the cap), so the order and email show the saving the customer actually got.
+    // What to record is what the BROWSER applied (the order, the email and the referral link must match what the customer paid),
+    // never more than the server's own figure for it. The server's choice only settles a browser claiming both
+    // (recordedDiscounts, lib/checkout/price-check.ts). When the check could not run, the multi-buy is the browser's claim capped at
+    // the top percentage of the goods it states (and the limit), and no referral is confirmed.
     const statedGoods = (body.cartItems || []).reduce((sum, i) => sum + (Number(i.unitPrice) || 0) * (Number(i.quantity) || 0), 0);
-    const stallMultibuy = priceCheck.status === 'unchecked' ? multibuyCeilingPence(multibuyPct, multibuyCapPence, statedGoods) : priceCheck.multibuy;
-    // Record the multi-buy saving only as far as the browser took it off (an old page that did not apply it paid more): the server's figure
-    // (0 when the referral or partner discount was bigger and used instead), capped at the browser's
-    const stallMultibuyRecorded = Math.min(stallMultibuy, Math.max(0, Math.round(Number(body.stallMultibuy) || 0)));
-    if (stallMultibuyRecorded > 0) metadata.stallMultibuy = String(stallMultibuyRecorded);
+    const browserMultibuy = Math.max(0, Math.round(Number(body.stallMultibuy) || 0));
+    const unchecked = priceCheck.status === 'unchecked';
+    const recorded = unchecked
+      ? { multibuyPence: Math.min(multibuyCeilingPence(multibuyPct, multibuyCapPence, statedGoods), browserMultibuy), useReferral: false, referralPence: 0 }
+      : recordedDiscounts({
+          browserMultibuy,
+          browserReferral: orderType === 'customer' && body.referralCode ? body.referralDiscount : 0,
+          serverChoice: priceCheck.multibuy > 0 ? 'multibuy' : priceCheck.referral.applied && priceCheck.referral.discount > 0 ? 'referral' : 'none',
+          multibuyCandidate: priceCheck.multibuyCandidate,
+          referralCandidate: priceCheck.referralCandidate,
+        });
+    if (recorded.multibuyPence > 0) metadata.stallMultibuy = String(recorded.multibuyPence);
     else delete metadata.stallMultibuy;
     // Record only a referral the server confirmed AND the browser actually applied: the server's own figure, capped
-    // at what the browser took off (lib/commissions/credit-balance.ts). The amount charged is not changed here.
-    const referralRecorded = orderType === 'customer' && body.referralCode
-      ? referralToRecord(body.referralDiscount, priceCheck.referral)
-      : 0;
-    if (referralRecorded > 0) {
-      metadata.referralCode = body.referralCode!.toUpperCase();
-      metadata.referralDiscount = String(referralRecorded);
+    // at what the browser took off. The amount charged is not changed here.
+    if (recorded.useReferral && body.referralCode) {
+      metadata.referralCode = body.referralCode.toUpperCase();
+      metadata.referralDiscount = String(recorded.referralPence);
       // Link at purchase goes to exactly the owner the server confirmed (customer codes only)
-      if (priceCheck.referral.ownerCustomerId) metadata.referralOwnerId = priceCheck.referral.ownerCustomerId;
+      if (priceCheck.referralCandidate.ownerCustomerId) metadata.referralOwnerId = priceCheck.referralCandidate.ownerCustomerId;
     } else {
       delete metadata.referralCode;
       delete metadata.referralDiscount;
@@ -388,7 +394,6 @@ export async function POST(request: NextRequest) {
       id: paymentIntent.id,
       amount: paymentIntent.amount,
       currency: paymentIntent.currency,
-      customerEmail: body.customerEmail,
       status: paymentIntent.status,
     });
 
