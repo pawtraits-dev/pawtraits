@@ -13,8 +13,8 @@ ok(fits(r) && r.addressLine1 === 'Flat 3' && r.addressLine2 === '12 Long Example
 // The reviewer's case: a long word across the 35 mark must not lose the postcode
 // (it cannot fit two 35-character lines, so the checkout refuses it rather than cutting the postcode)
 ok(addressTooLong('Flat 12 The Old Mill House Northumberland Avenue', 'Hampstead NW6'), 'unfittable address refused');
-r = fitAddressLines('Flat 12 The Old Mill House Northumberland Ave', 'NW6');
-ok(!addressTooLong('Flat 12 The Old Mill House Northumberland Ave', 'NW6') && fits(r) && r.addressLine2.endsWith('NW6'), 'shortened version kept whole ' + JSON.stringify(r));
+const rs = fitAddressLines('Flat 12 The Old Mill House Northumberland Ave', 'NW6');
+ok(!addressTooLong('Flat 12 The Old Mill House Northumberland Ave', 'NW6') && fits(rs) && rs.addressLine2.endsWith('NW6'), 'shortened version kept whole ' + JSON.stringify(rs));
 ok((r.addressLine1 + ' ' + r.addressLine2).replace(/,/g, '').replace(/\s+/g, ' ') === 'Flat 3 12 Long Example Road Industrial Estate', 'nothing lost: ' + JSON.stringify(r));
 // Long line 1 plus line 2, within the total
 r = fitAddressLines('Apartment 14 Riverside Court Building', 'Westferry Road');
