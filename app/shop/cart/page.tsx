@@ -17,7 +17,8 @@ import UserAwareNavigation from '@/components/UserAwareNavigation'
 import { CountryProvider } from '@/lib/country-context'
 import { shippingSummary } from '@/lib/shipping/rates'
 import { useReferralRates } from '@/lib/referrals/use-rates';
-import { formatPct } from '@/lib/referrals/rates';
+import { formatPct, rateFraction } from '@/lib/referrals/rates';
+import { MULTIBUY_BIGGER_NOTICE, chooseDiscount, multibuyLineLabel } from '@/lib/stall/multibuy';
 import { useStallMultibuy } from '@/lib/stall/use-multibuy';
 import MultibuyNote from '@/components/stall/MultibuyNote';
 
@@ -72,7 +73,7 @@ function ShoppingCartPageContent() {
     } else {
       setReferralValidation(null)
     }
-  }, [referralCode, userEmail, totalPrice, multibuy.savingPence])
+  }, [referralCode, userEmail, totalPrice])
 
   const validateReferralCode = async () => {
     if (!referralCode || !userEmail) return
@@ -84,7 +85,7 @@ function ShoppingCartPageContent() {
         body: JSON.stringify({
           referralCode: referralCode,
           customerEmail: userEmail,
-          orderTotal: (totalPrice - multibuy.savingPence) / 100 // Convert to pounds; the referral percentage is taken after the multi-buy saving, as the server does
+          orderTotal: totalPrice / 100 // Convert to pounds; the referral percentage is taken from the whole goods, as the server does (the multi-buy is not combined with it: chooseDiscount picks the bigger)
         })
       })
 
@@ -110,11 +111,16 @@ function ShoppingCartPageContent() {
 
   // Convert pricing from minor units (pence) to major units (pounds) for display
   const subtotal = totalPrice / 100;
-  const discount = referralValidation?.valid && referralValidation?.discount?.eligible
-    ? referralValidation.discount.amount / 100
-    : 0;
-  const multibuySaving = multibuy.savingPence / 100;
-  // Cart total is subtotal minus the multi-buy saving minus discount (shipping calculated at checkout)
+  // The multi-buy saving and a referral discount are never combined: the customer gets whichever is bigger (a tie goes to the referral)
+  const referralEligible = !!(referralValidation?.valid && referralValidation?.discount?.eligible);
+  const referralPct = referralEligible ? (referralValidation?.discount?.percentage > 0 ? referralValidation.discount.percentage : rates.friendPct) : 0;
+  const choice = chooseDiscount({
+    printsSubtotalPence: multibuy.printsSubtotalPence, goodsSubtotalPence: totalPrice, pctTiers: multibuy.pctTiers,
+    printCount: multibuy.printCount, capPence: multibuy.capPence, referralRate: rateFraction(referralPct),
+  });
+  const discount = choice.referralPence / 100;
+  const multibuySaving = choice.multibuyPence / 100;
+  // Cart total is subtotal minus the discount applied (shipping calculated at checkout)
   const total = subtotal - multibuySaving - discount;
 
   if (items.length === 0) {
@@ -282,13 +288,13 @@ function ShoppingCartPageContent() {
                 
                 {multibuySaving > 0 && (
                   <div className="flex justify-between text-green-600">
-                    <span>Multi-buy saving</span>
+                    <span>{multibuyLineLabel(multibuy.printCount, multibuy.pctTiers, multibuy.limited)}</span>
                     <span className="font-medium">-£{multibuySaving.toFixed(2)}</span>
                   </div>
                 )}
 
                 {/* Referral Discount Section - Only show if discount is eligible */}
-                {referralCode && referralValidation?.valid && referralValidation?.discount?.eligible && (
+                {referralCode && choice.applied === 'referral' && (
                   <div className="space-y-2">
                     <div className="flex justify-between text-sm text-purple-600">
                       <span>Referral Code Applied</span>
@@ -301,7 +307,8 @@ function ShoppingCartPageContent() {
                   </div>
                 )}
                 
-                <MultibuyNote message={multibuy.message} />
+                {choice.applied !== 'referral' && <MultibuyNote message={multibuy.message} />}
+                {choice.applied === 'multibuy' && referralEligible && <p role="status" className="text-sm text-gray-700">{MULTIBUY_BIGGER_NOTICE}</p>}
 
                 <Separator />
                 <div className="flex justify-between text-lg font-bold">

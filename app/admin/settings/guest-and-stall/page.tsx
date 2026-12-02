@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Settings } from 'lucide-react';
 import { AdminSupabaseService } from '@/lib/admin-supabase';
 import type { AppSettingsMap } from '@/lib/product-types';
+import { DEFAULT_MULTIBUY_PRINT_MEDIA } from '@/lib/stall/multibuy';
 
 
 export default function GuestAndStallSettingsPage() {
@@ -24,13 +25,15 @@ export default function GuestAndStallSettingsPage() {
   }
   useEffect(() => { load(); }, []);
 
-  async function save(key: string, value: any) {
+  /** Saves one setting and reloads the figures; true when it saved, false (with the error on screen) when it did not. */
+  async function save(key: string, value: any): Promise<boolean> {
     setSaving(key); setMsg(null);
     const result = await adminService.updateAppSetting(key, value);
     setSaving(null);
-    if (!result.ok) { setMsg({ type: 'err', text: result.error }); return; }
+    if (!result.ok) { setMsg({ type: 'err', text: result.error }); return false; }
     setMsg({ type: 'ok', text: 'Saved — takes effect within a minute.' });
-    load();
+    await load();
+    return true;
   }
 
   const pounds = (p: number) => (p / 100).toFixed(2);
@@ -85,22 +88,42 @@ export default function GuestAndStallSettingsPage() {
             <Button className="mt-2" disabled={saving === 'stall_prices_pence'} onClick={() => save('stall_prices_pence', draft.stall_prices_pence)}>Save prices</Button>
           </div>
           <div>
-            <span className="font-medium">Multi-buy saving (stall prints)</span>
-            <p className="text-xs text-gray-500">The total taken off when one shopper pays for several stall prints in one basket. Only prints taken home from the stall count. Set both to 0 to switch it off.</p>
+            <span className="font-medium">Multi-buy saving (prints, at the stall and online)</span>
+            <p className="text-xs text-gray-500">Taken off the prints only; mugs, downloads and delivery stay full price. Not combined with referral or partner discounts: the customer gets whichever is bigger.</p>
+            <p className="text-xs text-gray-500 mt-1">Stall prints count, and online prints too when ticked (foam prints, art paper, wood frames and acrylic blocks). Mugs, phone cases and downloads never count. Set both percentages to 0 to switch the saving off completely.</p>
             <div className="grid grid-cols-2 gap-3 mt-2">
-              {([['2', '2 prints: save £'], ['3', '3 or more prints: save £']] as const).map(([k, label]) => (
+              {([['2', '2 prints: save'], ['3', '3 or more prints: save']] as const).map(([k, label]) => (
                 <label key={k}>
                   <span className="text-xs text-gray-500">{label}</span>
-                  <Input type="number" step="0.01" min={0}
-                    value={draft.stall_multibuy_pence?.[k] !== undefined ? pounds(draft.stall_multibuy_pence[k]) : ''}
-                    onChange={e => setDraft({ ...draft, stall_multibuy_pence: { ...draft.stall_multibuy_pence, [k]: Math.round(parseFloat(e.target.value || '0') * 100) } })} />
+                  <span className="flex items-center gap-1">
+                    <Input type="number" step="1" min={0} max={50}
+                      value={draft.multibuy_pct?.[k] !== undefined ? draft.multibuy_pct[k] : ''}
+                      onChange={e => setDraft({ ...draft, multibuy_pct: { ...draft.multibuy_pct, [k]: Math.round(parseFloat(e.target.value || '0')) } })} />
+                    <span>%</span>
+                  </span>
                 </label>
               ))}
             </div>
-            <Button className="mt-2" disabled={saving === 'stall_multibuy_pence'} onClick={() => {
-              const v = draft.stall_multibuy_pence || {};
+            <label className="mt-3 block">
+              <span className="text-xs text-gray-500">Most it can save (£, 0 = no limit)</span>
+              <Input type="number" step="0.01" min={0}
+                value={draft.multibuy_cap_pence !== undefined ? pounds(draft.multibuy_cap_pence) : ''}
+                onChange={e => setDraft({ ...draft, multibuy_cap_pence: Math.round(parseFloat(e.target.value || '0') * 100) })} />
+            </label>
+            <label className="mt-3 flex items-center gap-2">
+              <input type="checkbox" checked={Array.isArray(draft.multibuy_print_media) && draft.multibuy_print_media.length > 0}
+                disabled={saving === 'multibuy_print_media'}
+                onChange={e => save('multibuy_print_media', e.target.checked ? DEFAULT_MULTIBUY_PRINT_MEDIA : [])} />
+              <span className="font-medium">Online prints count too</span>
+            </label>
+            <Button className="mt-2" disabled={saving === 'multibuy_pct'} onClick={async () => {
+              const v = draft.multibuy_pct || {};
               const next = { '2': Number(v['2']) || 0, '3': Number(v['3']) || 0 };
-              save('stall_multibuy_pence', next['2'] === 0 && next['3'] === 0 ? {} : next);
+              // Save the limit first, then the percentages (which reload the page's figures)
+              const cap = Math.max(0, Math.round(Number(draft.multibuy_cap_pence) || 0));
+              // If the limit does not save, stop: the error stays on screen and the percentages are not saved
+              if (cap !== (settings?.multibuy_cap_pence?.value ?? 0) && !(await save('multibuy_cap_pence', cap))) return;
+              await save('multibuy_pct', next['2'] === 0 && next['3'] === 0 ? {} : next);
             }}>Save multi-buy saving</Button>
           </div>
           <div className="flex items-end gap-3">

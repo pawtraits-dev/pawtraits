@@ -20,8 +20,8 @@ import { orientedSize } from '@/lib/products/shape-family';
 import { shippingSummary } from '@/lib/shipping/rates';
 import { framedProductAllowed } from '@/lib/frames/rules';
 import { framedPrintShape } from '@/lib/frames/print';
-import { basketStallSummary, marginalMultibuySaving, multibuyMessage } from '@/lib/stall/multibuy';
-import { useMultibuyTiers } from '@/lib/stall/use-multibuy';
+import { basketPrintSummary, chooseDiscount, isMultibuyPrintProduct, multibuyMessage } from '@/lib/stall/multibuy';
+import { useMultibuyConfig } from '@/lib/stall/use-multibuy';
 import MultibuyNote from '@/components/stall/MultibuyNote';
 import { STALL_OPTION, defaultSelection, gbp, isFoamRow, isStallOfferUsable, madeToOrderRows, selectionLine } from '@/lib/customise/buy-options';
 
@@ -82,7 +82,7 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
   const router = useRouter();
   const { toast } = useToast();
   const { items, addToCart } = useHybridCart();
-  const multibuyTiers = useMultibuyTiers();
+  const { pctTiers: multibuyPct, capPence: multibuyCap, printMedia: multibuyMedia } = useMultibuyConfig();
   const [products, setProducts] = useState<ProductRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -144,18 +144,27 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
 
   const alreadyHasStallLine = items.some(i => isStallProductId(i.productId) && i.imageId === target.imageId);
 
-  // Stall multi-buy: a stall print not yet in the basket joins the ones already there, so the saving it earns comes off the total shown
-  const basketStall = basketStallSummary(items as any);
+  // Multi-buy: the prints being added (the stall print and any online prints ticked) join the ones already in the basket, so the saving they earn comes off the total shown
+  const basketPrints = basketPrintSummary(items as any, multibuyMedia);
   const addsStallLine = selected.has(STALL_OPTION) && stallAvailable && !alreadyHasStallLine;
-  const stallCountAfter = basketStall.count + (addsStallLine ? 1 : 0);
-  const multibuyNote = basketStall.count + (addsStallLine ? 1 : 0) > 0 && selected.has(STALL_OPTION) && stallAvailable
-    ? multibuyMessage(stallCountAfter, multibuyTiers, basketStall.subtotalPence + (addsStallLine ? stallOffer!.pricePence! : 0)) : null;
+  const addedOnlinePrints = (products ?? []).filter(p => selected.has(p.id) && isMultibuyPrintProduct(p.product_type, p.medium?.slug, multibuyMedia));
+  const addedCount = (addsStallLine ? 1 : 0) + addedOnlinePrints.length;
+  const addedSubtotal = (addsStallLine ? stallOffer!.pricePence! : 0) + addedOnlinePrints.reduce((sum, p) => sum + pence(p.pricing), 0);
+  const printCountAfter = basketPrints.count + addedCount;
+  const printSubtotalAfter = basketPrints.subtotalPence + addedSubtotal;
+  const stallInBasketAfter = basketPrints.stallCount > 0 || addsStallLine;
+  const multibuyNote = (selected.has(STALL_OPTION) && stallAvailable) || addedOnlinePrints.length > 0
+    ? multibuyMessage(printCountAfter, multibuyPct, printSubtotalAfter, multibuyCap, stallInBasketAfter) : null;
 
   const total = (() => {
     let t = 0;
     if (selected.has(STALL_OPTION) && stallAvailable) t += stallOffer!.pricePence!;
-    if (addsStallLine) t -= marginalMultibuySaving(basketStall.count, basketStall.subtotalPence, stallOffer!.pricePence!, multibuyTiers);
     for (const p of products ?? []) if (selected.has(p.id)) t += pence(p.pricing);
+    // The saving the added prints earn on top of what the basket already has. This sheet knows no referral code, so only the multi-buy is weighed here (referralRate 0); the basket and checkout choose against a referral or partner discount.
+    if (addedCount > 0) {
+      const saved = (count: number, subtotal: number) => chooseDiscount({ printsSubtotalPence: subtotal, goodsSubtotalPence: subtotal, pctTiers: multibuyPct, printCount: count, capPence: multibuyCap, referralRate: 0 }).multibuyPence;
+      t -= saved(printCountAfter, printSubtotalAfter) - saved(basketPrints.count, basketPrints.subtotalPence);
+    }
     return t;
   })();
 
@@ -207,7 +216,7 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
         if (!inline) setSelected(new Set());
         toast({
           title: 'Added to your basket 🛍️',
-          description: stallAvailable ? (multibuyMessage(basketStall.count + (stallAdded ? 1 : 0), multibuyTiers, basketStall.subtotalPence + (stallAdded ? stallOffer!.pricePence! : 0)) ?? 'Scan another print or keep browsing — check out whenever you’re ready.') : 'Keep browsing — your basket is in the top bar.',
+          description: (addedCount > 0 || stallAvailable ? multibuyMessage(printCountAfter, multibuyPct, printSubtotalAfter, multibuyCap, stallInBasketAfter) : null) ?? (stallAvailable ? 'Scan another print or keep browsing — check out whenever you’re ready.' : 'Keep browsing — your basket is in the top bar.'),
         });
       }
     } catch (e: any) {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { redemptionToRecord, referralToRecord } from '@/lib/commissions/credit-balance';
+import { redemptionToRecord } from '@/lib/commissions/credit-balance';
 import { createPaymentIntent } from '@/lib/stripe-server';
 import { getSupabaseClient } from '@/lib/supabase-client';
 import { checkoutValidation } from '@/lib/checkout-validation';
@@ -9,9 +9,9 @@ import { metaClientFromRequest } from '@/lib/tracking/meta-request';
 import { serviceClient } from '@/lib/qr/server';
 import { isStallProductId, stallSizeFromProductId } from '@/lib/cart/items';
 import { getStallOffer } from '@/lib/stall/offer';
-import { stallMultibuySaving } from '@/lib/stall/multibuy';
-import { getStallMultibuyTiers } from '@/lib/app-settings';
-import { runPriceCheck, invalidCartLine } from '@/lib/checkout/price-check';
+import { getMultibuyConfig, getMultibuyPrintMedia } from '@/lib/app-settings';
+import { multibuyCeilingPence } from '@/lib/stall/multibuy';
+import { runPriceCheck, invalidCartLine, recordedDiscounts } from '@/lib/checkout/price-check';
 import { framedLineProblem } from '@/lib/frames/server';
 
 interface CreatePaymentIntentRequest {
@@ -54,7 +54,7 @@ interface CreatePaymentIntentRequest {
   }>;
   referralCode?: string;
   referralDiscount?: number; // Discount amount in pence
-  stallMultibuy?: number; // Stall multi-buy saving the browser took off, in pence (only used to decide what is recorded; the charge is checked against the server's own figure)
+  stallMultibuy?: number; // Multi-buy saving the browser took off, in pence, 0 or missing when it used a referral or partner discount instead (only used to decide what is recorded; the charge is checked against the server's own figure)
   rewardRedemption?: number; // Reward amount redeemed in pence
   // Shipping option data
   shippingOption?: {
@@ -102,10 +102,10 @@ export async function POST(request: NextRequest) {
       console.error('PaymentIntent validation failed:', {
         receivedData: {
           amount: body.amount,
-          customerEmail: body.customerEmail,
-          customerName: body.customerName,
+          hasCustomerEmail: !!body.customerEmail,
+          hasCustomerName: !!body.customerName,
           cartItemsLength: body.cartItems?.length,
-          shippingAddress: body.shippingAddress
+          shippingCountry: body.shippingAddress?.country   // the address itself can hold a client's email, so it is not logged
         },
         validationErrors
       });
@@ -276,8 +276,10 @@ export async function POST(request: NextRequest) {
     if (stallItems.length) metadata.salesChannel = 'stall_online_payment';
     // Verified above: each stall line is quantity 1 at the stall offer price
     const stallTotal = stallItems.reduce((sum, i) => sum + i.unitPrice, 0);
-    // Multi-buy saving on the stall prints: the server's own figure from the setting (the browser's is never trusted)
-    const stallMultibuy = stallMultibuySaving(stallItems.length, stallTotal, await getStallMultibuyTiers());
+    // Multi-buy saving: the server's own figure from the settings and from products it loads itself (the browser's is never trusted).
+    // Stall prints and online made-to-order prints count together; runPriceCheck does the counting.
+    const { pctTiers: multibuyPct, capPence: multibuyCapPence } = await getMultibuyConfig();
+    const printMedia = await getMultibuyPrintMedia();
 
     if (body.customerPhone) metadata.customerPhone = String(body.customerPhone).slice(0, 30);
     if (body.marketingOptIn) metadata.marketingOptIn = 'true';
@@ -299,24 +301,37 @@ export async function POST(request: NextRequest) {
       rewardRedemption: body.rewardRedemption,
       orderType,
       stallTotal,
-      stallMultibuy,
+      multibuyPct,
+      multibuyCapPence,
+      printMedia,
     });
     const enforcePriceCheck = process.env.PRICE_CHECK_MODE !== 'log';
     metadata.priceCheck = priceCheck.status;
-    // Record the multi-buy saving only as far as the browser took it off (an old page that did not apply it paid more): the server's figure, capped at the browser's
-    const stallMultibuyRecorded = Math.min(stallMultibuy, Math.max(0, Math.round(Number(body.stallMultibuy) || 0)));
-    if (stallMultibuyRecorded > 0) metadata.stallMultibuy = String(stallMultibuyRecorded);
+    // What to record is what the BROWSER applied (the order, the email and the referral link must match what the customer paid),
+    // never more than the server's own figure for it. The server's choice only settles a browser claiming both
+    // (recordedDiscounts, lib/checkout/price-check.ts). When the check could not run, the multi-buy is the browser's claim capped at
+    // the top percentage of the goods it states (and the limit), and no referral is confirmed.
+    const statedGoods = (body.cartItems || []).reduce((sum, i) => sum + (Number(i.unitPrice) || 0) * (Number(i.quantity) || 0), 0);
+    const browserMultibuy = Math.max(0, Math.round(Number(body.stallMultibuy) || 0));
+    const unchecked = priceCheck.status === 'unchecked';
+    const recorded = unchecked
+      ? { multibuyPence: Math.min(multibuyCeilingPence(multibuyPct, multibuyCapPence, statedGoods), browserMultibuy), useReferral: false, referralPence: 0 }
+      : recordedDiscounts({
+          browserMultibuy,
+          browserReferral: orderType === 'customer' && body.referralCode ? body.referralDiscount : 0,
+          serverChoice: priceCheck.multibuy > 0 ? 'multibuy' : priceCheck.referral.applied && priceCheck.referral.discount > 0 ? 'referral' : 'none',
+          multibuyCandidate: priceCheck.multibuyCandidate,
+          referralCandidate: priceCheck.referralCandidate,
+        });
+    if (recorded.multibuyPence > 0) metadata.stallMultibuy = String(recorded.multibuyPence);
     else delete metadata.stallMultibuy;
     // Record only a referral the server confirmed AND the browser actually applied: the server's own figure, capped
-    // at what the browser took off (lib/commissions/credit-balance.ts). The amount charged is not changed here.
-    const referralRecorded = orderType === 'customer' && body.referralCode
-      ? referralToRecord(body.referralDiscount, priceCheck.referral)
-      : 0;
-    if (referralRecorded > 0) {
-      metadata.referralCode = body.referralCode!.toUpperCase();
-      metadata.referralDiscount = String(referralRecorded);
+    // at what the browser took off. The amount charged is not changed here.
+    if (recorded.useReferral && body.referralCode) {
+      metadata.referralCode = body.referralCode.toUpperCase();
+      metadata.referralDiscount = String(recorded.referralPence);
       // Link at purchase goes to exactly the owner the server confirmed (customer codes only)
-      if (priceCheck.referral.ownerCustomerId) metadata.referralOwnerId = priceCheck.referral.ownerCustomerId;
+      if (priceCheck.referralCandidate.ownerCustomerId) metadata.referralOwnerId = priceCheck.referralCandidate.ownerCustomerId;
     } else {
       delete metadata.referralCode;
       delete metadata.referralDiscount;
@@ -379,7 +394,6 @@ export async function POST(request: NextRequest) {
       id: paymentIntent.id,
       amount: paymentIntent.amount,
       currency: paymentIntent.currency,
-      customerEmail: body.customerEmail,
       status: paymentIntent.status,
     });
 

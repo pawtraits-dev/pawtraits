@@ -33,7 +33,8 @@ import { extractDescriptionTitle } from '@/lib/utils'
 // Countries we deliver to (card form dropdown and Apple Pay / Google Pay address sheet)
 import { DELIVERY_COUNTRIES, shippingSummary, shippingQuoteFor } from '@/lib/shipping/rates'
 import { useReferralRates } from '@/lib/referrals/use-rates'
-import { formatPct } from '@/lib/referrals/rates'
+import { formatPct, rateFraction } from '@/lib/referrals/rates'
+import { MULTIBUY_BIGGER_NOTICE, chooseDiscount, multibuyLineLabel } from '@/lib/stall/multibuy'
 
 const countryName = (code: string) => {
   try { return new Intl.DisplayNames(['en-GB'], { type: 'region' }).of(code) || code } catch { return code }
@@ -111,7 +112,7 @@ function CheckoutPageContent() {
   // Set once the checkout has shown; a later sign-in re-check must not swap it for the loading spinner
   const [pageShown, setPageShown] = useState(false)
   const { items, totalItems, totalPrice, clearCart } = useHybridCart()
-  // Stall multi-buy saving: the same functions and settings the server uses at payment (lib/stall/multibuy.ts)
+  // Multi-buy saving: the same functions and settings the server uses at payment (lib/stall/multibuy.ts)
   const multibuy = useStallMultibuy(items, { refetchOnMount: true })
   const router = useRouter()
   const { userProfile, loading: userLoading } = useUserRouting()
@@ -264,14 +265,14 @@ function CheckoutPageContent() {
       setReferralValidation(null)
       setReferralNotice(null)
     }
-  }, [referralCode, shippingData.email, totalPrice, multibuy.savingPence])
+  }, [referralCode, shippingData.email, totalPrice])
 
   const validateReferralCode = async () => {
     if (!referralCode || !shippingData.email) return
 
     setValidatingReferral(true)
     try {
-      const subtotalInPounds = (totalPrice - multibuy.savingPence) / 100; // Goods after the multi-buy saving, in pounds: the referral percentage is taken from this, as on the server
+      const subtotalInPounds = totalPrice / 100; // The whole goods, in pounds: the referral percentage is taken from this, as on the server (the multi-buy is not combined with it: chooseDiscount picks the bigger)
       const response = await fetch('/api/referrals/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -316,22 +317,30 @@ function CheckoutPageContent() {
   }
 
   const subtotal = totalPrice / 100; // Convert from pence to pounds
-  const multibuySaving = multibuy.savingPence / 100; // stall multi-buy saving, pounds (taken off before any other discount)
+  // The multi-buy saving and a partner or referral discount are never combined: the customer gets whichever is
+  // bigger (a tie goes to the referral or partner discount). The same function the server uses.
+  const isPartnerUser = userProfile?.user_type === 'partner';
+  const referralOk = !!(referralValidation?.valid && referralValidation?.discount?.eligible);
+  const referralPct = referralOk ? (referralValidation?.discount?.percentage ?? rates.friendPct) : 0;
+  const offeredRate = isPartnerUser ? 0.20 : rateFraction(referralPct);
+  const choice = chooseDiscount({
+    printsSubtotalPence: multibuy.printsSubtotalPence, goodsSubtotalPence: totalPrice, pctTiers: multibuy.pctTiers,
+    printCount: multibuy.printCount, capPence: multibuy.capPence, referralRate: offeredRate,
+  });
+  const multibuySaving = choice.multibuyPence / 100; // pounds; 0 when a bigger referral or partner discount is used
   // Flat tracked delivery by country: shown (and totalled) as soon as a country is known
   const deliveryQuote = !isDigitalOnly ? (selectedShippingOption || shippingQuoteFor(shippingData.country)) : null;
   const shipping = deliveryQuote ? (deliveryQuote.price / 100) : 0;
 
   // Calculate discounts based on simplified commission rules
-  let discount = 0;
+  let discount = choice.referralPence / 100;
   let discountType = '';
 
-  if (userProfile?.user_type === 'partner') {
+  if (choice.applied === 'referral' && isPartnerUser) {
     // Partner orders get 20% discount, no commission
-    discount = (subtotal - multibuySaving) * 0.20;
     discountType = 'Partner discount (20%)';
-  } else if (referralValidation?.valid && referralValidation?.discount?.eligible) {
+  } else if (choice.applied === 'referral') {
     // A signed-in new customer using a friend's code gets the "Friend's discount" (first order only; the server checks again at payment)
-    discount = referralValidation.discount.amount / 100;
     discountType = `First Order Discount (${formatPct(referralValidation.discount.percentage ?? rates.friendPct)})`;
     console.log('✅ Referral discount applied:', { discount, discountType, referralCode });
   } else if (referralCode && referralValidation?.valid && !referralValidation?.discount?.eligible) {
@@ -344,7 +353,7 @@ function CheckoutPageContent() {
   // Calculate reward redemption (only for customers, not partners)
   let rewardRedemption = 0;
   if (applyRewards && availableRewards > 0 && userProfile?.user_type === 'customer') {
-    const maxRedeemable = Math.min(availableRewards, totalPrice - multibuy.savingPence); // Can't redeem more than order total
+    const maxRedeemable = Math.min(availableRewards, totalPrice - choice.multibuyPence - choice.referralPence); // Can't redeem more than the goods after the discount applied
     rewardRedemption = maxRedeemable / 100; // Convert pence to pounds
     console.log('✅ Reward redemption applied:', {
       rewardRedemption,
@@ -603,10 +612,10 @@ function CheckoutPageContent() {
         printSpecs: item.printSpecs
       })),
       referralCode: referralCode || undefined,
-      stallMultibuy: multibuy.savingPence > 0 ? multibuy.savingPence : undefined, // what this page took off; the server works out its own
+      stallMultibuy: choice.multibuyPence > 0 ? choice.multibuyPence : undefined, // what this page took off (0 when a bigger referral or partner discount was used); the server works out its own
       discountAmount: discount > 0 ? Math.round(discount * 100) : undefined,
       discountType: discountType || undefined,
-      referralDiscount: referralValidation?.valid && referralValidation?.discount?.eligible
+      referralDiscount: referralValidation?.valid && referralValidation?.discount?.eligible && choice.applied === 'referral'
         ? Math.round(discount * 100)
         : undefined,
       referralType: referralValidation?.referral?.type || undefined,
@@ -1242,11 +1251,11 @@ page: ${typeof window !== 'undefined' ? window.location.host : ''}`}
                 </div>
                 {multibuySaving > 0 && (
                   <div className="flex justify-between text-green-700">
-                    <span>Multi-buy saving</span>
+                    <span>{multibuyLineLabel(multibuy.printCount, multibuy.pctTiers, multibuy.limited)}</span>
                     <span className="font-medium">&minus;£{multibuySaving.toFixed(2)}</span>
                   </div>
                 )}
-                <MultibuyNote message={multibuy.message} />
+                {choice.applied !== 'referral' && <MultibuyNote message={multibuy.message} />}
                 {/* Downloads only: nothing to post, so no delivery line at all */}
                 {!isDigitalOnly && (
                   <div className="flex justify-between">
@@ -1269,7 +1278,7 @@ page: ${typeof window !== 'undefined' ? window.location.host : ''}`}
                 )}
 
                 {/* Show referral code section only for customer users with valid AND eligible discounts */}
-                {userProfile?.user_type === 'customer' && referralCode && referralValidation?.valid && referralValidation?.discount?.eligible && (
+                {userProfile?.user_type === 'customer' && referralCode && referralValidation?.valid && referralValidation?.discount?.eligible && choice.applied === 'referral' && (
                   <div className="space-y-2">
                     <div className="flex justify-between text-sm text-purple-600">
                       <span>Referral Code Applied</span>
@@ -1290,6 +1299,10 @@ page: ${typeof window !== 'undefined' ? window.location.host : ''}`}
                   <p className="text-sm text-gray-700">
                     <Link href={createAccountForReferral} className="font-medium text-purple-700 underline">Create an account to get {formatPct(rates.friendPct)} off your first order.</Link>
                   </p>
+                )}
+                {/* Only when a valid friend's code was offered and lost; a partner's own 20% has no code, so nothing is said */}
+                {choice.applied === 'multibuy' && !isPartnerUser && referralOk && (
+                  <p role="status" className="text-sm text-gray-700">{MULTIBUY_BIGGER_NOTICE}</p>
                 )}
                 {!askToCreateAccount && referralNotice && (
                   <p role="status" className="text-sm text-gray-700">{referralNotice}</p>

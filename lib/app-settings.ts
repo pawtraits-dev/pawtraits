@@ -1,7 +1,7 @@
 import { serviceClient } from '@/lib/qr/server';
 import { cleanPct } from '@/lib/referrals/rates';
 import { DEFAULT_SELF_PRINT_MATERIALS } from '@/lib/fulfillment/shared';
-import { DEFAULT_MULTIBUY_PENCE, parseMultibuyTiers, validateMultibuyPence, type MultibuyTier } from '@/lib/stall/multibuy';
+import { DEFAULT_MULTIBUY_PCT, DEFAULT_MULTIBUY_PENCE, DEFAULT_MULTIBUY_PRINT_MEDIA, MULTIBUY_OFF, parseMultibuyConfig, parseMultibuyPrintMedia, validateMultibuyCap, validateMultibuyPct, validateMultibuyPence, validateMultibuyPrintMedia, type MultibuyConfig } from '@/lib/stall/multibuy';
 
 /**
  * Admin-controlled settings stored in public.app_settings (key → jsonb).
@@ -12,8 +12,14 @@ export const SETTING_DEFAULTS = {
   guest_preview_ip_daily_limit: 200,
   stall_prices_pence: { S: 2000, M: 3000, L: 4000, XL: 5000 } as Record<'S' | 'M' | 'L', number> & { XL?: number },
   stall_online_discount_pct: 0,
-  /** Stall multi-buy: number of stall prints in one basket → TOTAL saving in pence ({} = off). Admin → Guest & Stall Settings. */
+  /** Multi-buy: number of prints in one basket → whole-number percent off those prints' value ({} = off). Admin → Guest & Stall Settings. */
+  multibuy_pct: DEFAULT_MULTIBUY_PCT as Record<string, number>,
+  /** Multi-buy: most one basket can save, in pence (0 = no limit). */
+  multibuy_cap_pence: 0 as number,
+  /** The older fixed-pounds multi-buy amounts. No longer used for pricing; the row and its validation are left alone. */
   stall_multibuy_pence: DEFAULT_MULTIBUY_PENCE as Record<string, number>,
+  /** Multi-buy: media slugs whose made-to-order physical prints count towards the saving (stall prints always count). No row = these. */
+  multibuy_print_media: DEFAULT_MULTIBUY_PRINT_MEDIA as string[],
   welcome_gift_enabled: true,
   /** Where new paid orders with posted prints go */
   default_fulfillment_provider: 'self_print' as FulfillmentMode,
@@ -99,19 +105,60 @@ export async function referralRates(): Promise<{ friendPct: number; referrerPct:
   return { friendPct: cleanPct(friendPct, SETTING_DEFAULTS.referral_friend_discount_pct), referrerPct: cleanPct(referrerPct, SETTING_DEFAULTS.referral_referrer_credit_pct) };
 }
 
-/** Pure: what a read of the multi-buy row means. No row = the default amounts; a failed read = off (never switch a saving back on by accident). */
-export function multibuyTiersFromRead(read: { data: { value: unknown } | null; error: unknown }): MultibuyTier[] {
-  if (read.error) return [];
-  return parseMultibuyTiers(read.data ? read.data.value : undefined);
+/** The old fixed-pounds row (`stall_multibuy_pence`) means "off" when it is {} or every amount in it is 0. */
+export function oldMultibuyRowIsOff(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.values(value as Record<string, unknown>).every(v => v === 0);
 }
 
-/** The stall multi-buy tiers for the server and the public route. Unlike getSetting, a read error means off. */
-export async function getStallMultibuyTiers(): Promise<MultibuyTier[]> {
+/**
+ * Pure: what a read of the multi-buy rows means. No `multibuy_pct` row = the defaults (10% / 15%, no cap), EXCEPT when the
+ * old `stall_multibuy_pence` row exists and is {} (or all 0): the saving was switched off before, so deploying must not
+ * switch it back on; a failed read of that old row (while the new row is missing) also means off. A failed read of the
+ * new rows, or a stored value that cannot be used = off (never switch a saving on by accident).
+ */
+export function multibuyConfigFromReads(
+  pct: { data: { value: unknown } | null; error: unknown },
+  cap: { data: { value: unknown } | null; error: unknown },
+  oldRow?: { data: { value: unknown } | null; error: unknown },
+): MultibuyConfig {
+  if (pct.error || cap.error) return { ...MULTIBUY_OFF };
+  if (!pct.data && oldRow) {
+    if (oldRow.error) return { ...MULTIBUY_OFF };
+    if (oldRow.data && oldMultibuyRowIsOff(oldRow.data.value)) return { ...MULTIBUY_OFF };
+  }
+  return parseMultibuyConfig(pct.data ? pct.data.value : undefined, cap.data ? cap.data.value : undefined);
+}
+
+/** The multi-buy percentages and cap for the server and the public route. Unlike getSetting, a read error means off. */
+export async function getMultibuyConfig(): Promise<MultibuyConfig> {
   try {
-    const { data, error } = await serviceClient().from('app_settings').select('value').eq('key', 'stall_multibuy_pence').maybeSingle();
-    return multibuyTiersFromRead({ data, error });
+    const db = serviceClient();
+    const [pct, cap, oldRow] = await Promise.all([
+      db.from('app_settings').select('value').eq('key', 'multibuy_pct').maybeSingle(),
+      db.from('app_settings').select('value').eq('key', 'multibuy_cap_pence').maybeSingle(),
+      db.from('app_settings').select('value').eq('key', 'stall_multibuy_pence').maybeSingle(),
+    ]);
+    return multibuyConfigFromReads(pct, cap, oldRow);
   } catch (e) {
-    console.warn('app_settings read failed for stall_multibuy_pence, multi-buy off', e);
+    console.warn('app_settings read failed for the multi-buy settings, multi-buy off', e);
+    return { ...MULTIBUY_OFF };
+  }
+}
+
+/** Pure: what a read of the print media row means. No row = the default print media; a failed read or an unusable stored value = [] (online prints off). */
+export function multibuyPrintMediaFromRead(read: { data: { value: unknown } | null; error: unknown }): string[] {
+  if (read.error) return [];
+  return parseMultibuyPrintMedia(read.data ? read.data.value : undefined);
+}
+
+/** The print media that count for the multi-buy saving, for the server and the public route. */
+export async function getMultibuyPrintMedia(): Promise<string[]> {
+  try {
+    const { data, error } = await serviceClient().from('app_settings').select('value').eq('key', 'multibuy_print_media').maybeSingle();
+    return multibuyPrintMediaFromRead({ data, error });
+  } catch (e) {
+    console.warn('app_settings read failed for multibuy_print_media, online prints off', e);
     return [];
   }
 }
@@ -144,6 +191,12 @@ export function validateSetting(key: string, value: unknown): string | null {
       return typeof value === 'number' && value >= 0 && value <= 100 ? null : 'Must be 0–100';
     case 'stall_multibuy_pence':
       return validateMultibuyPence(value);
+    case 'multibuy_pct':
+      return validateMultibuyPct(value);
+    case 'multibuy_cap_pence':
+      return validateMultibuyCap(value);
+    case 'multibuy_print_media':
+      return validateMultibuyPrintMedia(value);
     case 'default_fulfillment_provider':
       return value === 'self_print' || value === 'gelato' || value === 'split' ? null : 'Must be "self_print", "gelato" or "split"';
     case 'self_print_materials':

@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
-import { getStallMultibuyTiers } from '@/lib/app-settings';
+import { getMultibuyConfig, getMultibuyPrintMedia } from '@/lib/app-settings';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * GET /api/public/stall-multibuy → { tiers: [{ count, savingPence }] }
- * The stall multi-buy saving, so the basket and checkout show what the server will charge. [] = switched off. No personal data.
+ * GET /api/public/stall-multibuy → { pctTiers: [{ count, pct }], capPence, printMedia: [slug] }
+ * The multi-buy percentages, the most a basket can save (0 = no limit) and which print media count, so the basket
+ * and checkout show what the server will charge. pctTiers [] = switched off. No personal data.
  */
 export async function GET() {
-  const tiers = await getStallMultibuyTiers();
-  return NextResponse.json({ tiers }, { headers: { 'Cache-Control': 'no-store' } });
+  const [{ pctTiers, capPence }, printMedia] = await Promise.all([getMultibuyConfig(), getMultibuyPrintMedia()]);
+  return NextResponse.json({ pctTiers, capPence, printMedia }, { headers: { 'Cache-Control': 'no-store' } });
 }
