@@ -36,6 +36,7 @@ import {
 import { BASIS_WORDS } from '@/lib/marketing/consent-copy';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { Customer, Pet, PetWithDetails } from '@/lib/types';
+import { EmailsTab, KnownPetsCard, QuizTab, knownPetCount, type ProfileExtras } from '@/components/admin/customer/CustomerExtras';
 
 interface OrderSummary {
   id: string;
@@ -79,6 +80,8 @@ export default function CustomerDetailPage() {
   const [attributionLoading, setAttributionLoading] = useState(true);
   const [creditsData, setCreditsData] = useState<any>(null);
   const [creditsLoading, setCreditsLoading] = useState(true);
+  const [extras, setExtras] = useState<ProfileExtras | null>(null);
+  const [extrasLoading, setExtrasLoading] = useState(true);
   const [marketingBusy, setMarketingBusy] = useState(false);
   const [marketingError, setMarketingError] = useState<string | null>(null);
 
@@ -90,8 +93,22 @@ export default function CustomerDetailPage() {
       loadCustomerActivity();
       loadAttributionData();
       loadCreditsData();
+      loadProfileExtras();
     }
   }, [params.id]);
+
+  // Pets we know about, quiz results and emails: one read-only call
+  const loadProfileExtras = async () => {
+    try {
+      const response = await fetch(`/api/admin/customers/${params.id}/profile-extras`);
+      setExtras(response.ok ? await response.json() : null);
+    } catch (error) {
+      console.error('Error loading customer extras:', error);
+      setExtras(null);
+    } finally {
+      setExtrasLoading(false);
+    }
+  };
 
   const loadCustomerDetails = async () => {
     try {
@@ -495,7 +512,9 @@ export default function CustomerDetailPage() {
       <Tabs defaultValue="overview" className="space-y-6">
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="pets">Pets ({pets.length})</TabsTrigger>
+          <TabsTrigger value="pets">Pets ({knownPetCount(extras, pets.length)})</TabsTrigger>
+          <TabsTrigger value="quiz">Quiz{extras && !(extras.quizResults as any).unavailable ? ` (${(extras.quizResults as any).items.length})` : ''}</TabsTrigger>
+          <TabsTrigger value="emails">Emails</TabsTrigger>
           <TabsTrigger value="orders">Orders ({totalOrders})</TabsTrigger>
           <TabsTrigger value="activity">Activity</TabsTrigger>
           <TabsTrigger value="attribution">Attribution ({attributionData?.total_attributed_customers || 0})</TabsTrigger>
@@ -641,11 +660,12 @@ export default function CustomerDetailPage() {
         </TabsContent>
 
         <TabsContent value="pets" className="space-y-6">
+          <KnownPetsCard extras={extras} loading={extrasLoading} />
           <Card>
             <CardHeader>
               <CardTitle>Customer's Pets</CardTitle>
               <CardDescription>
-                All pets registered by this customer
+                Pets this customer has saved on their account
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -714,6 +734,14 @@ export default function CustomerDetailPage() {
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="quiz" className="space-y-6">
+          <QuizTab extras={extras} loading={extrasLoading} />
+        </TabsContent>
+
+        <TabsContent value="emails" className="space-y-6">
+          <EmailsTab extras={extras} loading={extrasLoading} />
         </TabsContent>
 
         <TabsContent value="orders" className="space-y-6">

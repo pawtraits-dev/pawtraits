@@ -298,3 +298,12 @@ Five jobs, all scheduled in `vercel.json`; four live under `app/api/cron/`, the 
 - Pure functions plus a plain-assert script: logic goes in a client-safe file with no database, tested by a `test-<name>.ts` script in `scripts/` (copy `scripts/test-preview-emails.ts`; many need dummy env vars shown in the file's first line); run with `npx tsx scripts/test-<name>.ts`.
 - Marketing email only through `canEmail` in `lib/marketing/preferences.ts`.
 - Cron routes: copy `app/api/cron/variation-batches/route.ts`.
+
+## Admin customer page extras (pets we know about, quiz results, emails)
+Read-only extras on `/admin/customers/[id]`: pets worked out from customisations, quiz results and orders, the customer's quiz results, and the emails, previews, offers and marketing consent on record.
+- **Pages:** `app/admin/customers/[id]/page.tsx` (Pets, Quiz and Emails tabs)
+- **API:** `app/api/admin/customers/[id]/profile-extras/route.ts` (`[id]` is the `user_profiles` id; each block is `{ unavailable: true }` if its table cannot be read)
+- **Logic:** `lib/admin/customer-pets.ts` (`inferPets`, email matching, message, offer and preview rows; pure), `components/admin/customer/CustomerExtras.tsx`
+- **Tables:** `user_profiles`, `customers`, `pets`, `customer_custom_images`, `order_items` (bought, via `lib/admin/customisation-stats.ts`), `quiz_results`, `quiz_result_types`, `message_queue`, `message_templates`, `message_events`, `preview_email_requests`, `preview_offers`, `offer_campaigns`, `email_preferences`, `email_preference_events`
+- **Tests:** `scripts/test-customer-pets.ts`
+- **Watch out:** matching is by user id, customer id and email (case-insensitive); a guest who used another address is not linked. Pets with no pet id are grouped by first name plus a compatible animal and breed.

@@ -1159,7 +1159,7 @@ export const GUIDES: Guide[] = [
       {
         heading: 'Customers',
         body: [
-          'Open **Customers** to search by name, email or phone. Click a customer to see their pets, orders and activity.',
+          'Open **Customers** to search by name, email or phone. Click a customer to see their pets, orders and activity. The **Pets** tab also lists pets we have worked out from their pictures and quizzes, **Quiz** shows their quiz results, and **Emails** shows what we have sent them and what they agreed to. These tabs only show; they never change anything.',
           'The **Marketing emails** line shows whether they are subscribed. Do not press **Unsubscribe** unless the customer asks you to. Change nothing else.',
         ],
         links: [P.customers],
