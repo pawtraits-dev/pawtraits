@@ -299,7 +299,7 @@ export const ROUTINES: Routine[] = [
           'Open **Guest & Stall Settings**.',
           'Check **Previews per device per 24 hours** is not set so low that shoppers get stuck.',
           'Check the **Ready-made print prices** are the ones you want today. For the real prices see Pricing Management.',
-          'Check the **Multi-buy saving (prints, at the stall and online)** amounts: what comes off when a shopper buys two, or three or more, prints in one basket, whether from the stall or online. Tick **Online prints count too** if online prints should count as well (untick it and only stall prints count). Mugs, phone cases and downloads never count. Set both amounts to 0 to switch the saving off completely.',
+          'Check the **Multi-buy saving (prints, at the stall and online)** percentages: **2 prints: save** and **3 or more prints: save** are a percentage off the prints in one basket, whether from the stall or online, and **Most it can save** is an optional limit in pounds (0 means no limit). It comes off the prints only; mugs, downloads and delivery stay full price. It is not combined with a referral or partner discount: the customer gets whichever is bigger. Tick **Online prints count too** if online prints should count as well (untick it and only stall prints count). Mugs, phone cases and downloads never count. Set both percentages to 0 to switch the saving off completely.',
           'Check **Free digital download with every print bought on the website** is ticked, if you want it.',
           'Change nothing you are unsure about. Press the **Save** button next to any setting you change.',
         ],

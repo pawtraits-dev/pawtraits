@@ -9,7 +9,8 @@ import { metaClientFromRequest } from '@/lib/tracking/meta-request';
 import { serviceClient } from '@/lib/qr/server';
 import { isStallProductId, stallSizeFromProductId } from '@/lib/cart/items';
 import { getStallOffer } from '@/lib/stall/offer';
-import { getMultibuyPrintMedia, getStallMultibuyTiers } from '@/lib/app-settings';
+import { getMultibuyConfig, getMultibuyPrintMedia } from '@/lib/app-settings';
+import { multibuyCeilingPence } from '@/lib/stall/multibuy';
 import { runPriceCheck, invalidCartLine } from '@/lib/checkout/price-check';
 import { framedLineProblem } from '@/lib/frames/server';
 
@@ -53,7 +54,7 @@ interface CreatePaymentIntentRequest {
   }>;
   referralCode?: string;
   referralDiscount?: number; // Discount amount in pence
-  stallMultibuy?: number; // Multi-buy saving the browser took off, in pence (only used to decide what is recorded; the charge is checked against the server's own figure)
+  stallMultibuy?: number; // Multi-buy saving the browser took off, in pence, 0 or missing when it used a referral or partner discount instead (only used to decide what is recorded; the charge is checked against the server's own figure)
   rewardRedemption?: number; // Reward amount redeemed in pence
   // Shipping option data
   shippingOption?: {
@@ -277,7 +278,7 @@ export async function POST(request: NextRequest) {
     const stallTotal = stallItems.reduce((sum, i) => sum + i.unitPrice, 0);
     // Multi-buy saving: the server's own figure from the settings and from products it loads itself (the browser's is never trusted).
     // Stall prints and online made-to-order prints count together; runPriceCheck does the counting.
-    const multibuyTiers = await getStallMultibuyTiers();
+    const { pctTiers: multibuyPct, capPence: multibuyCapPence } = await getMultibuyConfig();
     const printMedia = await getMultibuyPrintMedia();
 
     if (body.customerPhone) metadata.customerPhone = String(body.customerPhone).slice(0, 30);
@@ -300,16 +301,18 @@ export async function POST(request: NextRequest) {
       rewardRedemption: body.rewardRedemption,
       orderType,
       stallTotal,
-      multibuyTiers,
+      multibuyPct,
+      multibuyCapPence,
       printMedia,
     });
     const enforcePriceCheck = process.env.PRICE_CHECK_MODE !== 'log';
     metadata.priceCheck = priceCheck.status;
     // If the check could not run, the payment is allowed as before: record what the browser says it took off, capped at the
-    // highest tier saving, so the order and email show the saving the customer actually got.
-    const topTierSaving = multibuyTiers.reduce((m, t) => Math.max(m, t.savingPence), 0);
-    const stallMultibuy = priceCheck.status === 'unchecked' ? topTierSaving : priceCheck.multibuy;
-    // Record the multi-buy saving only as far as the browser took it off (an old page that did not apply it paid more): the server's figure, capped at the browser's
+    // top percentage of the goods it states (and the cap), so the order and email show the saving the customer actually got.
+    const statedGoods = (body.cartItems || []).reduce((sum, i) => sum + (Number(i.unitPrice) || 0) * (Number(i.quantity) || 0), 0);
+    const stallMultibuy = priceCheck.status === 'unchecked' ? multibuyCeilingPence(multibuyPct, multibuyCapPence, statedGoods) : priceCheck.multibuy;
+    // Record the multi-buy saving only as far as the browser took it off (an old page that did not apply it paid more): the server's figure
+    // (0 when the referral or partner discount was bigger and used instead), capped at the browser's
     const stallMultibuyRecorded = Math.min(stallMultibuy, Math.max(0, Math.round(Number(body.stallMultibuy) || 0)));
     if (stallMultibuyRecorded > 0) metadata.stallMultibuy = String(stallMultibuyRecorded);
     else delete metadata.stallMultibuy;

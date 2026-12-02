@@ -1,12 +1,17 @@
 /**
- * Stall multi-buy saving: tiers, the saving by number of prints, the upsell wording, the setting's validation
- * and the server's price floor. Pure functions only: no network, no database.
+ * Multi-buy saving (10% off 2 prints, 15% off 3 or more, of the counted prints' value): tiers, the saving by number
+ * of prints, the cap, the choice against referral and partner discounts, the wording, the settings' validation and
+ * the server's price floor. Pure functions only: no network, no database.
  * Run: npx tsx scripts/test-stall-multibuy.ts
  */
 import assert from 'node:assert/strict';
-import { stallMultibuySaving as save, nextMultibuyStep as next, parseMultibuyTiers as parse, validateMultibuyPence as validate, multibuyMessage as msg, marginalMultibuySaving as marginal, basketStallSummary as basket, DEFAULT_MULTIBUY_PENCE } from '../lib/stall/multibuy';
-import { evaluatePriceCheck as evalCheck, goodsFloorPence, loadProductFacts } from '../lib/checkout/price-check';
-import { SETTING_DEFAULTS, validateSetting, multibuyTiersFromRead } from '../lib/app-settings';
+import {
+  multibuySavingPence as save, multibuyPctFor, nextMultibuyStep as next, parseMultibuyConfig, validateMultibuyPct, validateMultibuyCap,
+  multibuyMessage as msg, multibuyLineLabel, basketStallSummary as basket, chooseDiscount, multibuyCeilingPence, MULTIBUY_BIGGER_NOTICE,
+  DEFAULT_MULTIBUY_PCT, DEFAULT_MULTIBUY_PENCE, validateMultibuyPence,
+} from '../lib/stall/multibuy';
+import { evaluatePriceCheck as evalCheck, goodsFloorPence, loadProductFacts, applyDiscountChoice, PARTNER_DISCOUNT_RATE } from '../lib/checkout/price-check';
+import { SETTING_DEFAULTS, validateSetting, multibuyConfigFromReads } from '../lib/app-settings';
 import { resolveStallSize } from '../lib/stall/offer';
 import { orderMultibuyPence, basketPrintSummary, serverPrintSummary, parseMultibuyPrintMedia, validateMultibuyPrintMedia, isMultibuyPrintProduct, DEFAULT_MULTIBUY_PRINT_MEDIA } from '../lib/stall/multibuy';
 import { multibuyPrintMediaFromRead } from '../lib/app-settings';
@@ -15,62 +20,95 @@ let n = 0;
 const eq = (a: unknown, b: unknown, m: string) => { assert.deepEqual(a, b, m); n++; };
 const ok = (c: unknown, m: string) => { assert.ok(c, m); n++; };
 
-const T = parse(DEFAULT_MULTIBUY_PENCE);
-eq(T, [{ count: 2, savingPence: 500 }, { count: 3, savingPence: 1500 }], 'default tiers');
-eq(parse(undefined), T, 'missing setting = defaults');
-eq(parse(null), T, 'null setting = defaults');
-eq(SETTING_DEFAULTS.stall_multibuy_pence, { '2': 500, '3': 1500 }, 'default in settings');
+const CFG = parseMultibuyConfig(DEFAULT_MULTIBUY_PCT, 0);
+const T = CFG.pctTiers;
+eq(T, [{ count: 2, pct: 10 }, { count: 3, pct: 15 }], 'default tiers are 10% and 15%');
+eq(CFG.capPence, 0, 'default: no cap');
+eq(parseMultibuyConfig(undefined, undefined), CFG, 'missing settings = defaults');
+eq(SETTING_DEFAULTS.multibuy_pct, { '2': 10, '3': 15 }, 'default in settings');
+eq(SETTING_DEFAULTS.multibuy_cap_pence, 0, 'default cap in settings is 0 = no limit');
+eq(SETTING_DEFAULTS.stall_multibuy_pence, { '2': 500, '3': 1500 }, 'the old fixed-pounds row is left alone');
+eq(DEFAULT_MULTIBUY_PENCE, { '2': 500, '3': 1500 }, 'old default kept');
+eq(validateMultibuyPence({ '2': 500, '3': 1500 }), null, 'old validation kept');
+eq(validateSetting('stall_multibuy_pence', { '2': 500, '3': 1500 }), null, 'old setting still validates');
+ok(validateSetting('stall_multibuy_pence', { '2': 1500, '3': 500 }) !== null, 'old setting still rejects a smaller higher tier');
 
-// Saving by number of stall prints (subtotal large enough)
-for (const [count, want] of [[0, 0], [1, 0], [2, 500], [3, 1500], [4, 1500], [10, 1500]] as const) eq(save(count, 20000, T), want, `${count} prints`);
+// Percent by number of prints
+eq([0, 1, 2, 3, 4, 5, 10].map(c => multibuyPctFor(c, T)), [0, 0, 10, 15, 15, 15, 15], 'percent by count 0/1/2/3/4/5/10');
+// Saving by number of prints (counts 1/2/3/5) on £100 of prints
+for (const [count, want] of [[0, 0], [1, 0], [2, 1000], [3, 1500], [5, 1500]] as const) eq(save(count, 10000, T), want, `${count} prints on £100`);
 // Custom tiers: highest key at or below the count applies
-const C = parse({ '2': 300, '4': 1000 });
-eq([1, 2, 3, 4, 5].map(c => save(c, 99999, C)), [0, 300, 300, 1000, 1000], 'custom tiers');
+const C = parseMultibuyConfig({ '2': 5, '4': 20 }, 0).pctTiers;
+eq([1, 2, 3, 4, 5].map(c => save(c, 10000, C)), [0, 500, 500, 2000, 2000], 'custom tiers');
 // Off
-eq(parse({}), [], 'empty = off');
+eq(parseMultibuyConfig({}, 0).pctTiers, [], 'empty = off');
 eq(save(5, 99999, []), 0, 'off saves nothing');
 // Bad data = off (never guess money)
-for (const bad of ['x', 5, [], { '1': 100 }, { '2': -1 }, { '2': 1.5 }, { a: 1 }, { '2': 1500, '3': 500 }, { '2': '500' }]) eq(parse(bad), [], `bad data off: ${JSON.stringify(bad)}`);
-// Capped by what the prints cost
-eq(save(3, 1000, T), 1000, 'saving capped at the stall subtotal');
+for (const bad of ['x', 5, [], null, { '1': 10 }, { '2': -1 }, { '2': 1.5 }, { '2': 51 }, { a: 1 }, { '2': 15, '3': 10 }, { '2': '10' }]) eq(parseMultibuyConfig(bad, 0).pctTiers, [], `bad percent data off: ${JSON.stringify(bad)}`);
+for (const bad of ['x', -1, 1.5, null, 100001, [], {}]) eq(parseMultibuyConfig(DEFAULT_MULTIBUY_PCT, bad).pctTiers, [], `bad cap turns the saving off: ${JSON.stringify(bad)}`);
+
+// Rounding to the penny
+eq(save(3, 3333, T), 500, '15% of £33.33 = 499.95p -> 500p');
+eq(save(2, 3335, T), 334, '10% of £33.35 = 333.5p rounds up to 334p');
+eq(save(2, 3334, T), 333, '10% of £33.34 = 333.4p rounds down to 333p');
+eq(save(2, 1, T), 0, '10% of 1p is 0p');
 eq(save(2, 0, T), 0, 'nothing to save on nothing');
 eq(save(3, -50, T), 0, 'negative subtotal');
 eq(save(NaN, 5000, T), 0, 'NaN count');
+eq(save(3, NaN, T), 0, 'NaN subtotal');
+
+// The cap (0 = none)
+eq(save(3, 100000, T, 0), 15000, 'cap 0 = no limit');
+eq(save(3, 100000, T, 5000), 5000, 'cap £50 limits £150 to £50');
+eq(save(3, 10000, T, 5000), 1500, 'a saving under the cap is untouched');
+eq(save(2, 10000, T, 1000), 1000, 'a saving exactly at the cap');
+eq(multibuyCeilingPence(T, 0, 20000), 3000, 'unchecked ceiling: top percent of the stated goods');
+eq(multibuyCeilingPence(T, 1000, 20000), 1000, 'unchecked ceiling respects the cap');
+eq(multibuyCeilingPence([], 0, 20000), 0, 'unchecked ceiling when off');
 
 // Validation (admin write)
-eq(validate({}), null, 'empty valid');
-eq(validate({ '2': 500, '3': 1500 }), null, 'default valid');
-eq(validate({ '2': 500, '3': 500 }), null, 'equal is fine');
-ok(validate({ '2': 500, '3': 100 }) !== null, 'a higher count must not save less');
-ok(validate({ '1': 500 }) !== null, 'count below 2');
-ok(validate({ '2': -5 }) !== null, 'negative pence');
-ok(validate({ '2': 5.5 }) !== null, 'fractional pence');
-ok(validate({ two: 5 }) !== null, 'non-numeric key');
-ok(validate([]) !== null && validate(null) !== null && validate('x') !== null, 'not an object');
-eq(validateSetting('stall_multibuy_pence', { '2': 500, '3': 1500 }), null, 'validateSetting accepts');
-ok(validateSetting('stall_multibuy_pence', { '2': 1500, '3': 500 }) !== null, 'validateSetting rejects');
+eq(validateMultibuyPct({}), null, 'empty valid');
+eq(validateMultibuyPct({ '2': 10, '3': 15 }), null, 'default valid');
+eq(validateMultibuyPct({ '2': 10, '3': 10 }), null, 'equal is fine');
+eq(validateMultibuyPct({ '2': 0, '3': 50 }), null, '0 and 50 are the limits');
+ok(validateMultibuyPct({ '2': 10, '3': 5 }) !== null, 'a higher count must not give a smaller percent');
+ok(validateMultibuyPct({ '1': 10 }) !== null, 'count below 2');
+ok(validateMultibuyPct({ '2': -5 }) !== null, 'negative percent');
+ok(validateMultibuyPct({ '2': 51 }) !== null, 'over 50 percent');
+ok(validateMultibuyPct({ '2': 7.5 }) !== null, 'fractional percent');
+ok(validateMultibuyPct({ two: 5 }) !== null, 'non-numeric key');
+ok(validateMultibuyPct([]) !== null && validateMultibuyPct(null) !== null && validateMultibuyPct('x') !== null, 'not an object');
+eq(validateSetting('multibuy_pct', { '2': 10, '3': 15 }), null, 'validateSetting accepts');
+ok(validateSetting('multibuy_pct', { '2': 15, '3': 10 }) !== null, 'validateSetting rejects');
+eq(validateSetting('multibuy_cap_pence', 0), null, 'cap 0 accepted');
+eq(validateSetting('multibuy_cap_pence', 2500), null, 'cap £25 accepted');
+ok(validateSetting('multibuy_cap_pence', -1) !== null && validateSetting('multibuy_cap_pence', 2.5) !== null && validateSetting('multibuy_cap_pence', '5') !== null, 'bad caps rejected');
+ok(validateMultibuyCap(100001) !== null, 'a cap over £1,000 is refused');
 
 // Next step
 eq(next(0, T), null, 'no prints, no step');
-eq(next(1, T), { addOne: true, totalSavingAfter: 500, extraSaving: 500 }, 'one print: add one to save £5');
-eq(next(2, T), { addOne: true, totalSavingAfter: 1500, extraSaving: 1000 }, 'two prints: add one to save £15 in total');
+eq(next(1, T), { addOne: true, nextPct: 10 }, 'one print: add one to save 10%');
+eq(next(2, T), { addOne: true, nextPct: 15 }, 'two prints: add one to save 15%');
 eq(next(3, T), null, 'three prints: nothing more');
 eq(next(1, []), null, 'off: no step');
 
-// Words (amounts come from the tiers)
-eq(msg(0, T), null, 'no prints: no note');
-eq(msg(1, T), 'Add another print and save £5. Scan the sticker on the back of it.', 'message for 1');
-eq(msg(2, T), "You're saving £5. Add a third print and save £15 in total. Scan the sticker on the back of it.", 'message for 2');
-eq(msg(3, T), "Multi-buy: you're saving £15.", 'message for 3');
-eq(msg(7, T), "Multi-buy: you're saving £15.", 'message for 7');
-eq(msg(2, []), null, 'off: no note');
-eq(msg(1, parse({ '2': 750, '3': 2000 })), 'Add another print and save £7.50. Scan the sticker on the back of it.', 'amounts follow the setting');
-
-// Joining a basket: the extra saving the buy sheet takes off the total shown
-eq(marginal(0, 0, 3000, T), 0, 'first print: nothing off');
-eq(marginal(1, 3000, 3000, T), 500, 'second print: £5 off');
-eq(marginal(2, 6000, 3000, T), 1000, 'third print: a further £10 (£15 in total)');
-eq(marginal(3, 9000, 3000, T), 0, 'fourth print: nothing more');
+// Words (percent from the tiers, £X from the computed saving)
+const sub = (c: number) => c * 2500;                    // prints at £25
+eq(msg(0, T, 0, 0, false), null, 'no prints: no note');
+eq(msg(1, T, sub(1), 0, false), 'Add another print and save 10%.', 'online note for 1 print');
+eq(msg(2, T, sub(2), 0, false), "You're saving 10% (£5). Add a third print and save 15%.", 'online note for 2 prints');
+eq(msg(3, T, sub(3), 0, false), "Multi-buy: you're saving 15% (£11.25).", 'online note for 3 prints');
+eq(msg(5, T, sub(5), 0, false), "Multi-buy: you're saving 15% (£18.75).", 'online note for 5 prints');
+eq(msg(1, T, sub(1), 0, true), 'Add another print and save 10%. Scan the sticker on the back of it.', 'stall wording for 1');
+eq(msg(2, T, sub(2), 0, true), "You're saving 10% (£5). Add a third print and save 15%. Scan the sticker on the back of it.", 'stall wording for 2');
+eq(msg(3, T, sub(3), 0, true), "Multi-buy: you're saving 15% (£11.25).", 'stall wording for 3 has no sticker line');
+eq(msg(2, [], sub(2), 0, true), null, 'off: no note');
+eq(msg(1, parseMultibuyConfig({ '2': 12, '3': 20 }, 0).pctTiers, sub(1), 0, false), 'Add another print and save 12%.', 'percent follows the setting');
+eq(msg(3, T, 100000, 5000, false), "Multi-buy: you're saving 15% (£50).", 'the £ amount is the capped saving');
+eq(msg(3, T, 0, 0, false), null, 'three free prints: nothing saved, nothing to say');
+eq(multibuyLineLabel(2, T), 'Multi-buy saving (10%)', 'summary line at 2 prints');
+eq(multibuyLineLabel(4, T), 'Multi-buy saving (15%)', 'summary line at 4 prints');
+eq(MULTIBUY_BIGGER_NOTICE, "Your multi-buy saving is bigger, so we've used that instead.", 'the "bigger" notice');
 
 // Basket reading: only stall lines count
 eq(basket([
@@ -79,41 +117,120 @@ eq(basket([
   { productId: '3f8c2a41-0000-4000-8000-000000000000', quantity: 2, pricing: { sale_price: 4500 } },
 ]), { count: 2, subtotalPence: 8000 }, 'made-to-order lines neither count nor add to the stall subtotal');
 
-// The server's floor: stall prints + catalogue - saving, then referral %, then credit
-const stall = 6000;                         // two prints at £30
-const saving = save(2, stall, T);           // £5
-eq(goodsFloorPence(0, stall, saving), 5500, 'floor = stall - saving');
-eq(goodsFloorPence(2500, stall, saving), 8000, 'catalogue goods are untouched by the saving');
-eq(goodsFloorPence(0, 1000, 1500), 0, 'saving never takes the floor below the stall prints');
-const floor = goodsFloorPence(0, stall, saving);
-const st = (amount: number, over: Partial<{ discountRate: number; rewardsAllowed: number; goodsFloor: number; shipping: number }> = {}) =>
-  evalCheck({ amount, goodsFloor: floor, shipping: 0, discountRate: 0, rewardsAllowed: 0, ...over }).status;
-eq(st(5500), 'ok', 'exact amount with the saving is ok');
-eq(st(6000), 'ok', 'an old page that skips the saving is not low');
-eq(st(5000), 'low', '£5 under the floor is low');
-// Referral 10% comes off the goods after the saving: 5500 * 0.9 = 4950
-eq(evalCheck({ amount: 4950, goodsFloor: floor, shipping: 0, discountRate: 0.10, rewardsAllowed: 0 }).required, 4950, 'referral taken after the saving');
-eq(st(4950, { discountRate: 0.10 }), 'ok', 'saving then 10% referral, exact, is ok');
-eq(st(4450, { discountRate: 0.10 }), 'low', '£5 under that is low');
-eq(st(5400, { discountRate: 0.10 }), 'ok', 'skipping the saving but taking the referral is still not low');
-eq(st(4500, { discountRate: 0.10, rewardsAllowed: 450 }), 'ok', 'then credit comes off last');
-eq(st(5500, { goodsFloor: 5500, shipping: 395 }), 'low', 'skipping delivery is still caught');
+// ---- The choice: multi-buy or referral / partner discount, never both ----
+{
+  const ch = (prints: number, printsSub: number, goods: number, rate: number, cap = 0) =>
+    chooseDiscount({ printsSubtotalPence: printsSub, goodsSubtotalPence: goods, pctTiers: T, printCount: prints, capPence: cap, referralRate: rate });
+  // Two £25 prints = £50: multi-buy 10% = £5; referral 10% of £50 = £5: a tie goes to the referral
+  eq(ch(2, 5000, 5000, 0.10), { multibuyPence: 0, referralPence: 500, applied: 'referral' }, 'referral 10% vs multi-buy 10%: the tie goes to the referral');
+  // Three £25 prints = £75: multi-buy 15% = £11.25 beats referral 10% = £7.50
+  eq(ch(3, 7500, 7500, 0.10), { multibuyPence: 1125, referralPence: 0, applied: 'multibuy' }, 'multi-buy 15% beats referral 10%');
+  // Partner 20% beats multi-buy 15%
+  eq(ch(3, 7500, 7500, PARTNER_DISCOUNT_RATE), { multibuyPence: 0, referralPence: 1500, applied: 'referral' }, 'partner 20% beats multi-buy 15%');
+  // Mugs and downloads: referral is on the whole goods, multi-buy only on the prints
+  eq(ch(2, 5000, 8000, 0.10), { multibuyPence: 0, referralPence: 800, applied: 'referral' }, 'a mug in the basket makes the referral bigger (10% of all goods vs 10% of prints)');
+  eq(ch(3, 7500, 9000, 0.10), { multibuyPence: 1125, referralPence: 0, applied: 'multibuy' }, 'multi-buy 15% of prints (£11.25) beats referral 10% of £90 (£9)');
+  eq(ch(3, 7500, 12000, 0.10), { multibuyPence: 0, referralPence: 1200, applied: 'referral' }, '... but not 10% of £120 (£12)');
+  // Neither
+  eq(ch(1, 2500, 2500, 0), { multibuyPence: 0, referralPence: 0, applied: 'none' }, 'one print, no referral: none');
+  eq(ch(0, 0, 900, 0), { multibuyPence: 0, referralPence: 0, applied: 'none' }, 'downloads only: none');
+  eq(ch(1, 2500, 2500, 0.10), { multibuyPence: 0, referralPence: 250, applied: 'referral' }, 'one print with a referral: the referral');
+  eq(ch(3, 7500, 7500, 0), { multibuyPence: 1125, referralPence: 0, applied: 'multibuy' }, 'multi-buy alone');
+  // The cap applies to the multi-buy before the comparison
+  eq(ch(3, 100000, 100000, 0.10, 5000), { multibuyPence: 0, referralPence: 10000, applied: 'referral' }, 'capped multi-buy (£50) loses to referral 10% of £1,000');
+  eq(ch(3, 100000, 100000, 0.05, 5000), { multibuyPence: 0, referralPence: 5000, applied: 'referral' }, 'capped multi-buy (£50) ties referral 5% (£50): the referral');
+  eq(ch(3, 100000, 100000, 0.04, 5000), { multibuyPence: 5000, referralPence: 0, applied: 'multibuy' }, 'capped multi-buy (£50) beats referral 4% (£40)');
+  eq(ch(3, 7500, NaN, 0.10), { multibuyPence: 0, referralPence: 0, applied: 'none' }, 'unusable goods figure: nothing applied');
+}
 
-// Upper limit: £50
-eq(validate({ '2': 5000, '3': 5000 }), null, '£50 is allowed');
-ok(/£50/.test(validate({ '2': 5001 }) || ''), 'above £50 refused with a clear message');
-ok(validate({ '2': 500, '3': 150000 }) !== null, 'typing pence for pounds is refused');
+// ---- The server's floor in each case: the exact amount is ok, £1 under is low ----
+{
+  const fl = (o: { catalogue: number; stall: number; count: number; printSub: number; rate: number; cap?: number }) =>
+    applyDiscountChoice({ catalogue: o.catalogue, stallTotal: o.stall, printCount: o.count, printSubtotal: o.printSub, pctTiers: T, capPence: o.cap ?? 0, referralRate: o.rate });
+  const status = (f: ReturnType<typeof fl>, paidForGoods: number, shipping = 500, rewards = 0) =>
+    evalCheck({ amount: paidForGoods + shipping, goodsFloor: f.floor, shipping, discountRate: f.discountRate, rewardsAllowed: rewards }).status;
 
-// Note amounts use the capped saving
-eq(msg(2, T, 300), "You're saving £3. Add a third print and save £15 in total. Scan the sticker on the back of it.", 'note: capped saving at 2 prints');
-eq(msg(3, T, 1000), "Multi-buy: you're saving £10.", 'note: capped saving at 3 prints');
-eq(msg(3, T, 99999), "Multi-buy: you're saving £15.", 'note: uncapped when the prints cost more');
+  // Multi-buy only: 2 online prints at £25 = £50, 10% = £5 -> £45
+  const a = fl({ catalogue: 5000, stall: 0, count: 2, printSub: 5000, rate: 0 });
+  eq([a.floor, a.discountRate, a.choice.applied], [4500, 0, 'multibuy'], 'floor: multi-buy only');
+  eq(status(a, 4500), 'ok', 'multi-buy only: the exact amount is ok');
+  eq(status(a, 4400), 'low', 'multi-buy only: £1 under is low');
+  eq(status(a, 5000), 'ok', 'multi-buy only: paying full price (an old page) is not low');
+
+  // Tie: 2 prints £50, referral 10% = multi-buy 10% = £5 -> referral applied, floor £50 less 10%
+  const b = fl({ catalogue: 5000, stall: 0, count: 2, printSub: 5000, rate: 0.10 });
+  eq([b.floor, b.discountRate, b.choice.applied], [5000, 0.10, 'referral'], 'floor: a tie goes to the referral (rate kept, no saving taken off first)');
+  eq(status(b, 4500), 'ok', 'tie: the exact amount is ok');
+  eq(status(b, 4400), 'low', 'tie: £1 under is low');
+
+  // Multi-buy 15% beats referral 10%: 3 prints £75 -> £63.75; the referral is not used
+  const c = fl({ catalogue: 7500, stall: 0, count: 3, printSub: 7500, rate: 0.10 });
+  eq([c.floor, c.discountRate, c.choice.applied], [6375, 0, 'multibuy'], 'floor: 15% beats a 10% referral; the rate is dropped');
+  eq(status(c, 6375), 'ok', 'multi-buy beats referral: the exact amount is ok');
+  eq(status(c, 6275), 'low', 'multi-buy beats referral: £1 under is low');
+  eq(status(c, 6750 - 0), 'ok', 'a browser that took the referral instead (£67.50) pays more than the floor: not low');
+  eq(status(c, 5600), 'low', 'both taken off (£56) is low: they are never combined');
+
+  // Partner 20% beats multi-buy 15%: £75 -> £60
+  const d = fl({ catalogue: 7500, stall: 0, count: 3, printSub: 7500, rate: PARTNER_DISCOUNT_RATE });
+  eq([d.floor, d.discountRate, d.choice.applied], [7500, 0.20, 'referral'], 'floor: partner 20% beats 15%');
+  eq(status(d, 6000), 'ok', 'partner: the exact amount is ok');
+  eq(status(d, 5900), 'low', 'partner: £1 under is low');
+
+  // Mixed stall + online, with a mug and a download untouched
+  // stall M £30 + online foamex £25 + online art-paper £20 = 3 prints, £75; mug £12 and download £9 outside it
+  const e = fl({ catalogue: 2500 + 2000 + 1200 + 900, stall: 3000, count: 3, printSub: 3000 + 2500 + 2000, rate: 0 });
+  eq(e.choice.multibuyPence, 1125, 'mixed: 15% of the three prints only (£11.25)');
+  eq(e.floor, 3000 + 2500 + 2000 + 1200 + 900 - 1125, 'mixed: the mug and the download stay full price');
+  eq(status(e, e.floor), 'ok', 'mixed: the exact amount is ok');
+  eq(status(e, e.floor - 100), 'low', 'mixed: £1 under is low');
+
+  // The cap
+  const f = fl({ catalogue: 100000, stall: 0, count: 3, printSub: 100000, rate: 0, cap: 5000 });
+  eq(f.floor, 95000, 'cap: £50 off £1,000');
+  eq(status(f, 95000), 'ok', 'cap: the exact amount is ok');
+  eq(status(f, 94500), 'low', 'cap: £5 under is low (on a £1,000 basket the existing 0.5% rounding tolerance is about £4.75)');
+
+  // Credit comes off last
+  eq(status(a, 4000, 500, 500), 'ok', 'credit comes off after the saving');
+  eq(status(a, 3900, 500, 500), 'low', 'credit: £1 under is low');
+  // Skipping delivery is still caught; no prints = no change
+  const g = fl({ catalogue: 2500, stall: 0, count: 0, printSub: 0, rate: 0 });
+  eq([g.floor, g.discountRate, g.choice.applied], [2500, 0, 'none'], 'no prints: nothing changes');
+  eq(status(g, 2500), 'ok', 'no prints: the exact amount is ok');
+  eq(evalCheck({ amount: 2500, goodsFloor: g.floor, shipping: 395, discountRate: 0, rewardsAllowed: 0 }).status, 'low', 'skipping delivery is still caught');
+  // goodsFloorPence unchanged behaviour
+  eq(goodsFloorPence(0, 6000, 600), 5400, 'floor = stall - saving');
+  eq(goodsFloorPence(2500, 6000, 600), 7900, 'catalogue goods are untouched by the saving');
+  eq(goodsFloorPence(0, 1000, 1500), 0, 'saving never takes the floor below the prints');
+  eq(goodsFloorPence(1000, 0, 1500, 1000), 0, 'floor: saving capped at the print subtotal');
+  eq(goodsFloorPence(3000, 0, 1500, 1000), 2000, 'floor: a mug in the basket is not discounted beyond the print subtotal');
+  eq(goodsFloorPence(4000, 3000, 500, 3000 + 2500), 6500, 'floor: stall + online, one saving');
+}
+
+// ---- What gets recorded: the saving applied (0 when the referral won), so discount_amount is 0 only when the multi-buy won ----
+{
+  const won = chooseDiscount({ printsSubtotalPence: 7500, goodsSubtotalPence: 7500, pctTiers: T, printCount: 3, capPence: 0, referralRate: 0.10 });
+  eq([won.multibuyPence, won.referralPence], [1125, 0], 'multi-buy won: recorded saving 1125, referral discount 0 (discount_amount stays 0)');
+  const lost = chooseDiscount({ printsSubtotalPence: 5000, goodsSubtotalPence: 5000, pctTiers: T, printCount: 2, capPence: 0, referralRate: 0.10 });
+  eq([lost.multibuyPence, lost.referralPence], [0, 500], 'referral won: recorded multi-buy 0, referral discount 500');
+}
 
 // Settings read: no row = default, error = off
-eq(multibuyTiersFromRead({ data: null, error: null }), T, 'no row = default tiers');
-eq(multibuyTiersFromRead({ data: { value: {} }, error: null }), [], 'row {} = off');
-eq(multibuyTiersFromRead({ data: null, error: new Error('down') }), [], 'read error = off, not default');
-eq(multibuyTiersFromRead({ data: { value: { '2': 700 } }, error: null }), [{ count: 2, savingPence: 700 }], 'row value used');
+{
+  const row = (value: unknown) => ({ data: { value }, error: null });
+  const none = { data: null, error: null };
+  const down = { data: null, error: new Error('down') };
+  eq(multibuyConfigFromReads(none, none), CFG, 'no rows = default 10% / 15%, no cap');
+  eq(multibuyConfigFromReads(row({}), none).pctTiers, [], 'row {} = off');
+  eq(multibuyConfigFromReads(down, none).pctTiers, [], 'percent read error = off, not default');
+  eq(multibuyConfigFromReads(none, down).pctTiers, [], 'cap read error = off, not default');
+  eq(multibuyConfigFromReads(row({ '2': 7 }), none).pctTiers, [{ count: 2, pct: 7 }], 'row value used');
+  eq(multibuyConfigFromReads(none, row(2500)), { pctTiers: T, capPence: 2500 }, 'cap row used');
+  eq(multibuyConfigFromReads(row('junk'), none).pctTiers, [], 'unusable percent row = off');
+  eq(multibuyConfigFromReads(none, row('junk')).pctTiers, [], 'unusable cap row = off');
+  eq(multibuyConfigFromReads(row(null), none).pctTiers, [], 'a stored null percent is unusable = off');
+}
 
 // Basket line sizes: each line is priced at its own size; an unpriced size is refused, never re-priced
 const priced = ['S', 'M', 'L'] as const;
@@ -133,7 +250,6 @@ eq(orderMultibuyPence(null), 0, 'null');
 
 // Digital downloads (and made-to-order prints) never count towards the multi-buy and never get the saving
 {
-  const T = parse(DEFAULT_MULTIBUY_PENCE);
   const stall = (size: string, pence: number) => ({ productId: `stall_print_${size}`, quantity: 1, pricing: { sale_price: pence } });
   const download = (pence: number) => ({ productId: '5b1f0c2e-0000-4000-8000-00000000d1g1', quantity: 1, pricing: { sale_price: pence }, product: { product_type: 'digital_download' } });
   const madeToOrder = (pence: number) => ({ productId: '9a2e7d10-0000-4000-8000-000000000f0a', quantity: 2, pricing: { sale_price: pence } });
@@ -145,15 +261,14 @@ eq(orderMultibuyPence(null), 0, 'null');
   eq(save(s2.count, s2.subtotalPence, T), 0, 'downloads only: no saving');
   const s3 = basket([stall('S', 2000), stall('M', 3000), download(900), madeToOrder(2500)]);
   eq(s3.count, 2, 'two stall prints counted; the download and the made-to-order print are not');
-  eq(save(s3.count, s3.subtotalPence, T), 500, 'two stall prints save £5, whatever else is in the basket');
+  eq(save(s3.count, s3.subtotalPence, T), 500, 'two stall prints (£50) save 10% = £5, whatever else is in the basket');
   const s4 = basket([stall('S', 2000), stall('S', 2000), stall('M', 3000), download(900)]);
-  eq(save(s4.count, s4.subtotalPence, T), 1500, 'three stall prints save £15; the download is still full price');
+  eq(save(s4.count, s4.subtotalPence, T), 1050, 'three stall prints (£70) save 15% = £10.50; the download is still full price');
   ok(save(s4.count, s4.subtotalPence, T) <= s4.subtotalPence, 'the saving never exceeds what the stall prints cost');
 }
 
 // ---- Online prints count too (one saving for stall + online prints) ----
 {
-  const T2 = parse(DEFAULT_MULTIBUY_PENCE);
   const PM = DEFAULT_MULTIBUY_PRINT_MEDIA;
   eq(PM, ['foamex', 'foam-print', 'art-paper', 'wood-frame', 'acrylic-block'], 'default print media');
   eq(SETTING_DEFAULTS.multibuy_print_media, PM, 'default print media in settings');
@@ -175,12 +290,12 @@ eq(orderMultibuyPence(null), 0, 'null');
   const line = (medium: string | null, type: string, pence: number, quantity = 1, productId = 'a1111111-0000-4000-8000-000000000001') =>
     ({ productId, quantity, pricing: { sale_price: pence }, product: { product_type: type, medium: medium ? { slug: medium } : undefined } });
   const stall = (size: string, pence: number) => ({ productId: `stall_print_${size}`, quantity: 1, pricing: { sale_price: pence } });
-  const saving = (items: any[]) => { const b = basketPrintSummary(items, PM); return save(b.count, b.subtotalPence, T2); };
+  const saving = (items: any[]) => { const b = basketPrintSummary(items, PM); return save(b.count, b.subtotalPence, T); };
 
-  eq(saving([line('foamex', 'physical_print', 2500), line('foamex', 'physical_print', 3500)]), 500, '2 online foamex prints save £5');
-  eq(saving([line('art-paper', 'physical_print', 2000, 3)]), 1500, '3 art-paper prints in one line (quantity 3) save £15');
-  eq(saving([stall('M', 3000), line('wood-frame', 'physical_print', 4000)]), 500, '1 stall + 1 online print save £5');
-  eq(saving([line('foam-print', 'physical_print', 5000), line('acrylic-block', 'physical_print', 5000), line('art-paper', 'physical_print', 1500)]), 1500, 'three online prints in three media save £15');
+  eq(saving([line('foamex', 'physical_print', 2500), line('foamex', 'physical_print', 3500)]), 600, '2 online foamex prints (£60) save 10% = £6');
+  eq(saving([line('art-paper', 'physical_print', 2000, 3)]), 900, '3 art-paper prints in one line (quantity 3, £60) save 15% = £9');
+  eq(saving([stall('M', 3000), line('wood-frame', 'physical_print', 4000)]), 700, '1 stall + 1 online print (£70) save £7');
+  eq(saving([line('foam-print', 'physical_print', 5000), line('acrylic-block', 'physical_print', 5000), line('art-paper', 'physical_print', 1500)]), 1725, 'three online prints in three media (£115) save 15% = £17.25');
   eq(saving([line('mug', 'physical_print', 1200), line('mug', 'physical_print', 1200)]), 0, '2 mugs: no saving');
   eq(saving([line('foamex', 'physical_print', 2500), line('mug', 'physical_print', 1200)]), 0, '1 print + 1 mug: no saving');
   eq(saving([line('phone-case', 'physical_print', 2500), line('phone-case', 'physical_print', 2500)]), 0, 'phone cases never count');
@@ -188,14 +303,14 @@ eq(orderMultibuyPence(null), 0, 'null');
   eq(saving([line('digital', 'digital_download', 900, 3)]), 0, 'downloads never count');
   eq(saving([line('foamex', 'digital_download', 900), line('foamex', 'digital_download', 900)]), 0, 'a download never counts, even with a print medium');
   eq(saving([line('foamex', 'physical_print', 2500), line('digital', 'digital_download', 900)]), 0, '1 print + 1 download: no saving');
+  eq(saving([line('foamex', 'physical_print', 2500, 2), line('mug', 'physical_print', 1200), line('digital', 'digital_download', 900)]), 500, '2 prints + a mug + a download: only the prints are discounted (10% of £50)');
   eq(saving([line(null, 'physical_print', 2500), line(null, 'physical_print', 2500)]), 0, 'no medium known: not counted');
   eq(saving([{ productId: 'x', quantity: 2, pricing: { sale_price: 2500 } }]), 0, 'no product object: not counted');
   eq(basketPrintSummary([stall('S', 2000), line('foamex', 'physical_print', 2500, 2)], PM), { count: 3, subtotalPence: 7000, stallCount: 1 }, 'stall + quantity 2 online: count 3, subtotal 70');
   eq(basketPrintSummary([line('art-paper', 'physical_print', 2000, 2)], ['foamex']), { count: 0, subtotalPence: 0, stallCount: 0 }, 'a medium not in the setting does not count');
   ok(isMultibuyPrintProduct('physical_print', 'foamex', PM) && !isMultibuyPrintProduct('hybrid', 'foamex', PM), 'only physical prints');
-  // Cap at the print subtotal
   const capB = basketPrintSummary([line('foamex', 'physical_print', 100), line('foamex', 'physical_print', 150)], PM);
-  eq(save(capB.count, capB.subtotalPence, T2), 250, 'saving capped at what the prints cost (£2.50 of £5)');
+  eq(save(capB.count, capB.subtotalPence, T), 25, '10% of £2.50 = 25p');
   eq(basket([stall('M', 3000), line('foamex', 'physical_print', 2500) as any]).count, 1, 'basketStallSummary still counts stall lines only');
 
   // Server counting from loaded products: the browser's claims are not consulted
@@ -212,41 +327,19 @@ eq(orderMultibuyPence(null), 0, 'null');
   eq(sp([{ productId: 'p4', quantity: 1 }], 1, 3000), { count: 2, subtotalPence: 5000 }, 'server: stall + online combine');
   eq(sp([{ productId: 'unknown', quantity: 5 }]), { count: 0, subtotalPence: 0 }, 'server: a product it did not load never counts');
   eq(serverPrintSummary({ stallCount: 0, stallTotalPence: 0, lines: [{ productId: 'p1', quantity: 2 }], products, unitPence: new Map(), printMedia: PM }), { count: 0, subtotalPence: 0 }, 'server: no price, no count');
-  // Client and server give the same count and subtotal for the same basket
+  // Client and server give the same count, subtotal and choice for the same basket
   const clientB = basketPrintSummary([stall('M', 3000), line('foamex', 'physical_print', 2500, 2, 'p1'), line('mug', 'physical_print', 1200, 1, 'p2'), line('digital', 'digital_download', 900, 1, 'p3')], PM);
   const serverB = sp([{ productId: 'p1', quantity: 2 }, { productId: 'p2', quantity: 1 }, { productId: 'p3', quantity: 1 }], 1, 3000);
   eq([clientB.count, clientB.subtotalPence], [serverB.count, serverB.subtotalPence], 'client and server agree on the same basket');
-
-  // Price-check floor with online prints, the saving and a referral rate (10%)
-  const online = sp([{ productId: 'p1', quantity: 2 }]);              // 2 x £25 = £50
-  const sv = save(online.count, online.subtotalPence, T2);              // £5
-  eq(sv, 500, 'floor test: saving is £5');
-  const fl = goodsFloorPence(online.subtotalPence, 0, sv, online.subtotalPence);
-  eq(fl, 4500, 'floor = £50 - £5');
-  const required = Math.round(fl * 0.9);                                // 10% referral after the saving = £40.50
-  eq(required, 4050, 'referral taken from the goods after the saving');
-  const chk = (paid: number, floorV = fl) => evalCheck({ amount: paid + 500, goodsFloor: floorV, shipping: 500, discountRate: 0.10, rewardsAllowed: 0 }).status;
-  eq(chk(required), 'ok', 'exact amount with the saving and referral is ok');
-  eq(chk(required - 500), 'low', '£5 under is low');
-  eq(chk(Math.round(online.subtotalPence * 0.9)), 'ok', 'a customer who skipped the saving (paid more) is not low');
-  eq(goodsFloorPence(4000, 3000, 500, 3000 + 2500), 6500, 'floor: stall + online, one saving of £5');
-  eq(goodsFloorPence(1000, 0, 1500, 1000), 0, 'floor: saving capped at the print subtotal');
-  eq(goodsFloorPence(3000, 0, 1500, 1000), 2000, 'floor: a mug in the basket is not discounted beyond the print subtotal');
-
-  // Wording for online-only baskets (no stall print)
-  eq(msg(1, T2, Infinity, false), 'Add another print and save £5.', 'online note for 1 print');
-  eq(msg(2, T2, Infinity, false), "You're saving £5. Add a third print and save £15 in total.", 'online note for 2 prints');
-  eq(msg(3, T2, Infinity, false), "Multi-buy: you're saving £15.", 'online note for 3 prints');
-  eq(msg(5, T2, Infinity, false), "Multi-buy: you're saving £15.", 'online note for 5 prints');
-  eq(msg(0, T2, Infinity, false), null, 'no prints, no note');
-  eq(msg(2, [], Infinity, false), null, 'tiers off, no note');
-  eq(msg(1, T2, Infinity, true), 'Add another print and save £5. Scan the sticker on the back of it.', 'a stall print keeps the stall wording');
-  eq(msg(2, T2, Infinity, true), "You're saving £5. Add a third print and save £15 in total. Scan the sticker on the back of it.", 'a stall print keeps the stall wording at 2');
+  const goods = 3000 + 5000 + 1200 + 900;
+  const clientChoice = chooseDiscount({ printsSubtotalPence: clientB.subtotalPence, goodsSubtotalPence: goods, pctTiers: T, printCount: clientB.count, capPence: 0, referralRate: 0.10 });
+  const serverChoice = applyDiscountChoice({ catalogue: 5000 + 1200 + 900, stallTotal: 3000, printCount: serverB.count, printSubtotal: serverB.subtotalPence, pctTiers: T, capPence: 0, referralRate: 0.10 }).choice;
+  eq(clientChoice, serverChoice, 'client and server make the same choice (a correct basket is never flagged low)');
+  eq(clientChoice.applied, 'multibuy', 'three prints (£80) at 15% = £12 beat 10% of £101.00 (£10.10)');
 }
 
 // ---- A failed read never turns the price check off, and never guesses towards a saving ----
 const readErrorChecks = async () => {
-  const T3 = parse(DEFAULT_MULTIBUY_PENCE);
   const PM3 = DEFAULT_MULTIBUY_PRINT_MEDIA;
   const rows: Record<string, any[]> = {
     products: [{ id: 'p1', product_type: 'physical_print', medium_id: 'm1', requires_shipping: true }],
@@ -257,7 +350,7 @@ const readErrorChecks = async () => {
   });
   const lines = [{ productId: 'p1', quantity: 2 }];
   const prices = new Map([['p1', 2500]]);
-  const run = (errors: string[]) => loadProductFacts(mockDb(errors), lines, prices, T3, PM3);
+  const run = (errors: string[]) => loadProductFacts(mockDb(errors), lines, prices, T, PM3);
   const goodRead = await run([]);
   eq(goodRead, { needsShipping: true, onlinePrints: { count: 2, subtotalPence: 5000 } }, 'no errors: delivery needed, 2 online prints counted');
   const noProducts = await run(['products']);
@@ -265,9 +358,9 @@ const readErrorChecks = async () => {
   const noMedia = await run(['media']);
   eq(noMedia, { needsShipping: true, onlinePrints: { count: 0, subtotalPence: 0 } }, 'media read error: no throw, online count 0, delivery still needed');
   // With those counts the amount is still checked against catalogue prices (a result, not "unchecked")
-  const floorNoMedia = goodsFloorPence(5000, 0, save(noMedia.onlinePrints.count, noMedia.onlinePrints.subtotalPence, T3), noMedia.onlinePrints.subtotalPence);
-  eq(floorNoMedia, 5000, 'media error: floor has no saving');
-  eq(evalCheck({ amount: 4500, goodsFloor: floorNoMedia, shipping: 0, discountRate: 0, rewardsAllowed: 0 }).status, 'low', 'media error: a basket with the online saving is held as low (safe side)');
+  const f = applyDiscountChoice({ catalogue: 5000, stallTotal: 0, printCount: noMedia.onlinePrints.count, printSubtotal: noMedia.onlinePrints.subtotalPence, pctTiers: T, capPence: 0, referralRate: 0 });
+  eq(f.floor, 5000, 'media error: floor has no saving');
+  eq(evalCheck({ amount: 4500, goodsFloor: f.floor, shipping: 0, discountRate: f.discountRate, rewardsAllowed: 0 }).status, 'low', 'media error: a basket with the online saving is held as low (safe side)');
   eq((await loadProductFacts(mockDb([]), lines, prices, [], PM3)).onlinePrints.count, 0, 'tiers off: nothing counted');
 };
 

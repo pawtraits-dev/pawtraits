@@ -6,7 +6,7 @@ import { shippingQuoteFor } from '@/lib/shipping/rates';
 import { referralRates } from '@/lib/app-settings';
 import { rateFraction } from '@/lib/referrals/rates';
 import { customerReferralEligibility } from '@/lib/referrals/eligibility';
-import { serverPrintSummary, stallMultibuySaving, type MultibuyTier } from '@/lib/stall/multibuy';
+import { chooseDiscount, serverPrintSummary, type DiscountChoice, type MultibuyPctTier } from '@/lib/stall/multibuy';
 
 /**
  * Server-side check of what the browser asks to pay.
@@ -18,6 +18,8 @@ import { serverPrintSummary, stallMultibuySaving, type MultibuyTier } from '@/li
  *   - referral discount: a partner code is 10% (code exists, not expired, first discounted order); a customer's code is
  *     the "Friend's discount" setting, and only for a signed-in NEW customer (lib/referrals/eligibility.ts)
  *   - reward credit: the signed-in customer's own balance
+ *   - the multi-buy saving (a percentage of the counted prints), which is NOT combined with the referral or partner
+ *     discount: chooseDiscount (lib/stall/multibuy.ts) applies whichever is bigger, a tie going to the referral
  * Discount figures sent by the browser are never trusted.
  *
  *  ok         → at or above the expected amount
@@ -34,18 +36,19 @@ export const PARTNER_REFERRAL_DISCOUNT_RATE = 0.10;
 export interface PriceCheckFigures {
   /** What the browser asks to charge, in pence */
   amount: number;
-  /** Catalogue price of the goods (including stall prints, less the stall multi-buy saving), in pence */
+  /** Catalogue price of the goods (including stall prints), less the multi-buy saving ONLY when that is the discount applied, in pence */
   goodsFloor: number;
   /** Delivery that must be included, in pence */
   shipping: number;
-  /** Verified percentage discount on goods: 0, a referral rate (0.10 for a partner code, the setting for a customer code) or 0.20 */
+  /** Verified percentage discount on goods that is being applied: 0 (also when the multi-buy won), a referral rate (0.10 for a partner code, the setting for a customer code) or 0.20 */
   discountRate: number;
   /** Verified reward credit that may be redeemed, in pence */
   rewardsAllowed: number;
 }
 
 /**
- * The goods floor: catalogue price of the goods plus the verified stall prints, less the multi-buy saving.
+ * The goods floor: catalogue price of the goods plus the verified stall prints, less the multi-buy saving APPLIED
+ * (pass 0 when the referral or partner discount won: see applyDiscountChoice).
  * The saving can never take more than the counted prints cost (lib/stall/multibuy.ts): `printSubtotal` is the
  * stall prints plus the online prints that count (it defaults to the stall total, the stall-only case).
  * The online prints are already inside `catalogue`.
@@ -53,6 +56,28 @@ export interface PriceCheckFigures {
 export function goodsFloorPence(catalogue: number, stallTotal: number, multibuy: number, printSubtotal: number = stallTotal): number {
   const saving = Math.min(Math.max(0, multibuy || 0), Math.max(0, printSubtotal));
   return catalogue + stallTotal - saving;
+}
+
+/**
+ * Pure: the multi-buy / referral choice for a basket, as the server makes it. The goods before any discount are the
+ * catalogue price plus the verified stall prints; chooseDiscount weighs the multi-buy saving against the referral or
+ * partner rate on those whole goods and only the bigger is applied. Returns the floor to compare the amount with, the rate
+ * that still comes off it (0 when the multi-buy won) and the choice itself.
+ */
+export function applyDiscountChoice(input: {
+  catalogue: number; stallTotal: number; printCount: number; printSubtotal: number;
+  pctTiers: MultibuyPctTier[]; capPence: number; referralRate: number;
+}): { floor: number; discountRate: number; choice: DiscountChoice } {
+  const choice = chooseDiscount({
+    printsSubtotalPence: input.printSubtotal,
+    goodsSubtotalPence: input.catalogue + input.stallTotal,
+    pctTiers: input.pctTiers, printCount: input.printCount, capPence: input.capPence, referralRate: input.referralRate,
+  });
+  return {
+    floor: goodsFloorPence(input.catalogue, input.stallTotal, choice.multibuyPence, input.printSubtotal),
+    discountRate: choice.applied === 'referral' ? input.referralRate : 0,
+    choice,
+  };
 }
 
 /** Pure comparison, kept separate so it can be tested without a database. */
@@ -83,8 +108,10 @@ export interface PriceCheckRequest {
   orderType: string;
   /** Total of stall prints, already verified against the stall offer, in pence */
   stallTotal: number;
-  /** The multi-buy tiers from the settings (lib/stall/multibuy.ts); [] or missing = no saving. The server works the saving out itself, from the products it loads. */
-  multibuyTiers?: MultibuyTier[];
+  /** The multi-buy percentages from the settings (lib/stall/multibuy.ts); [] or missing = no saving. The server works the saving out itself, from the products it loads. */
+  multibuyPct?: MultibuyPctTier[];
+  /** The most the multi-buy can save, in pence (0 or missing = no limit) */
+  multibuyCapPence?: number;
   /** Media slugs whose online made-to-order physical prints count (setting multibuy_print_media); missing = the default media */
   printMedia?: string[];
 }
@@ -97,7 +124,7 @@ export interface PriceCheckResult {
   discountRate: number;
   rewardsAllowed: number;
   shipping: number;
-  /** The multi-buy saving the server worked out (stall and online prints together), in pence; taken off before any other discount */
+  /** The multi-buy saving APPLIED (stall and online prints together), in pence; 0 when a bigger referral or partner discount was used instead */
   multibuy: number;
   reason?: string;
   /** What the server confirmed about the referral code: always present. `discount` is pence off the goods, the server's own figure. */
@@ -175,7 +202,7 @@ export async function loadProductFacts(
   db: ProductFactsDb,
   lines: Array<{ productId: string; quantity: number }>,
   unitPence: Map<string, number>,
-  tiers: MultibuyTier[],
+  tiers: MultibuyPctTier[],
   printMedia: string[],
 ): Promise<{ needsShipping: boolean; onlinePrints: { count: number; subtotalPence: number } }> {
   const none = { count: 0, subtotalPence: 0 };
@@ -235,16 +262,14 @@ export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheck
           catalogueFloor += m * i.quantity;
         }
         // Delivery and the multi-buy count come from the products table (read errors only skip them: the amount is still checked)
-        const facts = await loadProductFacts(db as unknown as ProductFactsDb, catalogueItems, min, body.multibuyTiers || [], body.printMedia ?? []);
+        const facts = await loadProductFacts(db as unknown as ProductFactsDb, catalogueItems, min, body.multibuyPct || [], body.printMedia ?? []);
         needsShipping = facts.needsShipping;
         onlinePrints = facts.onlinePrints;
       }
     }
 
-    // One saving for the basket: stall prints and online prints counted together, never more than those prints cost
     const printSubtotal = body.stallTotal + onlinePrints.subtotalPence;
-    const multibuy = stallMultibuySaving(stallCount + onlinePrints.count, printSubtotal, body.multibuyTiers || []);
-    const floor = goodsFloorPence(catalogueFloor, body.stallTotal, multibuy, printSubtotal);
+    const printCount = stallCount + onlinePrints.count;
 
     // 2. Delivery: the server's flat rate for the country where it has one
     let shipping = 0;
@@ -252,33 +277,46 @@ export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheck
       shipping = shippingQuoteFor(body.shippingCountry)?.price ?? body.clientShippingPrice ?? 0;
     }
 
-    // 3. Discounts the server can confirm
+    // 3. Discounts the server can confirm: the referral or partner rate first (what is on offer) ...
     const user = await sessionUser();
-    let discountRate = 0;
+    let offeredRate = 0;
     if (user) {
       const { data: profile } = await db.from('user_profiles').select('user_type').eq('user_id', user.id).maybeSingle();
-      if (profile?.user_type === 'partner') discountRate = PARTNER_DISCOUNT_RATE;
+      if (profile?.user_type === 'partner') offeredRate = PARTNER_DISCOUNT_RATE;
     }
     let referral: ReferralOutcome = NO_REFERRAL;
-    if (!discountRate && body.referralCode && body.customerEmail) {
+    if (!offeredRate && body.referralCode && body.customerEmail) {
       if (await isPartnerCode(body.referralCode)) {
         // Partner code: unchanged (fixed 10%, first discounted order)
         if (await referralEligible(body.referralCode, body.customerEmail)) {
-          discountRate = PARTNER_REFERRAL_DISCOUNT_RATE;
+          offeredRate = PARTNER_REFERRAL_DISCOUNT_RATE;
           referral = { applied: true, discount: 0, ownerCustomerId: null, reason: 'ok' };
         } else referral = { ...NO_REFERRAL, reason: 'partner code not eligible' };
       } else {
         // Customer code: signed in, new customer, someone else's code; the rate is the admin setting
         const e = await customerReferralEligibility(body.referralCode, body.customerEmail, user?.email ?? null);
         if (e.eligible) {
-          discountRate = rateFraction((await referralRates()).friendPct);
-          referral = { applied: discountRate > 0, discount: 0, ownerCustomerId: e.ownerCustomerId, reason: discountRate > 0 ? 'ok' : 'rate is 0' };
+          offeredRate = rateFraction((await referralRates()).friendPct);
+          referral = { applied: offeredRate > 0, discount: 0, ownerCustomerId: e.ownerCustomerId, reason: offeredRate > 0 ? 'ok' : 'rate is 0' };
         } else referral = { ...NO_REFERRAL, reason: e.reason };
       }
-    } else if (discountRate && body.referralCode) {
+    } else if (offeredRate && body.referralCode) {
       referral = { ...NO_REFERRAL, reason: 'partner discount applies' };
     }
-    if (referral.applied) referral = { ...referral, discount: referralDiscountPence(floor, discountRate) };
+
+    // ... then the one choice: the multi-buy saving or that discount, whichever is bigger (never both).
+    // The multi-buy is counted from the server's own products and prices, never from the browser.
+    const { floor, discountRate, choice } = applyDiscountChoice({
+      catalogue: catalogueFloor, stallTotal: body.stallTotal, printCount, printSubtotal,
+      pctTiers: body.multibuyPct || [], capPence: body.multibuyCapPence || 0, referralRate: offeredRate,
+    });
+    const multibuy = choice.multibuyPence;
+    if (referral.applied) {
+      // The multi-buy won: no referral discount on this order, so none is recorded and a friend's first-order discount is not used up
+      referral = choice.applied === 'referral'
+        ? { ...referral, discount: choice.referralPence }
+        : { ...NO_REFERRAL, reason: choice.applied === 'multibuy' ? 'multi-buy saving is bigger' : 'no saving' };
+    }
 
     let rewardsAllowed = 0;
     const claimed = body.rewardRedemption && body.rewardRedemption > 0 ? body.rewardRedemption : 0;
