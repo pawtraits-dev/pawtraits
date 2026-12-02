@@ -4,7 +4,7 @@
  */
 
 const NAME_WORD = /^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'’-]{0,19}$/;
-const PLACEHOLDER_NAMES = new Set(['uploaded pet', 'pet', 'my pet', 'unknown', 'dog', 'cat']);
+export const PLACEHOLDER_NAMES = new Set(['uploaded pet', 'pet', 'my pet', 'unknown', 'dog', 'cat']);
 
 const titleCase = (w: string) => w.charAt(0).toLocaleUpperCase('en-GB') + w.slice(1).toLocaleLowerCase('en-GB');
 
