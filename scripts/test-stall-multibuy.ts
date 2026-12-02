@@ -130,4 +130,24 @@ eq(orderMultibuyPence('{}'), 0, 'none');
 eq(orderMultibuyPence('not json'), 0, 'bad json');
 eq(orderMultibuyPence(null), 0, 'null');
 
+// Digital downloads (and made-to-order prints) never count towards the multi-buy and never get the saving
+{
+  const T = parse(DEFAULT_MULTIBUY_PENCE);
+  const stall = (size: string, pence: number) => ({ productId: `stall_print_${size}`, quantity: 1, pricing: { sale_price: pence } });
+  const download = (pence: number) => ({ productId: '5b1f0c2e-0000-4000-8000-00000000d1g1', quantity: 1, pricing: { sale_price: pence }, product: { product_type: 'digital_download' } });
+  const madeToOrder = (pence: number) => ({ productId: '9a2e7d10-0000-4000-8000-000000000f0a', quantity: 2, pricing: { sale_price: pence } });
+  const s1 = basket([stall('M', 3000), download(900), download(900)]);
+  eq(s1.count, 1, 'downloads do not count: one stall print plus two downloads is a count of 1');
+  eq(s1.subtotalPence, 3000, 'downloads are not in the stall subtotal');
+  eq(save(s1.count, s1.subtotalPence, T), 0, 'no saving with one stall print and downloads');
+  const s2 = basket([download(900), download(900), download(900)]);
+  eq(save(s2.count, s2.subtotalPence, T), 0, 'downloads only: no saving');
+  const s3 = basket([stall('S', 2000), stall('M', 3000), download(900), madeToOrder(2500)]);
+  eq(s3.count, 2, 'two stall prints counted; the download and the made-to-order print are not');
+  eq(save(s3.count, s3.subtotalPence, T), 500, 'two stall prints save £5, whatever else is in the basket');
+  const s4 = basket([stall('S', 2000), stall('S', 2000), stall('M', 3000), download(900)]);
+  eq(save(s4.count, s4.subtotalPence, T), 1500, 'three stall prints save £15; the download is still full price');
+  ok(save(s4.count, s4.subtotalPence, T) <= s4.subtotalPence, 'the saving never exceeds what the stall prints cost');
+}
+
 console.log(`test-stall-multibuy: ${n} passed`);
