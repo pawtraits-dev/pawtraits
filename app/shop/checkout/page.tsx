@@ -109,11 +109,14 @@ function CheckoutPageContent() {
   }, [])
   // When Apple Pay / Google Pay is available it's the main path; the card form opens on request
   const [cardFormOpen, setCardFormOpen] = useState(false)
+  // Set once the checkout has shown; a later sign-in re-check must not swap it for the loading spinner
+  const [pageShown, setPageShown] = useState(false)
   const { items, totalItems, totalPrice, clearCart } = useHybridCart()
   // Multi-buy saving: the same functions and settings the server uses at payment (lib/stall/multibuy.ts)
   const multibuy = useStallMultibuy(items, { refetchOnMount: true })
   const router = useRouter()
   const { userProfile, loading: userLoading } = useUserRouting()
+  useEffect(() => { if (!userLoading) setPageShown(true) }, [userLoading])
   const isGuest = !userLoading && !userProfile
   // Marketing line + "No thanks" box: shown to everyone, except a signed-in customer who is already subscribed or has unsubscribed (the server ignores the default for them anyway)
   const [marketingStatus, setMarketingStatus] = useState<'subscribed' | 'unsubscribed' | 'none' | null>(null)
@@ -712,8 +715,9 @@ function CheckoutPageContent() {
         { number: 3, title: "Payment", completed: false },
       ]
 
-  // Show loading state while user profile is loading
-  if (userLoading) {
+  // Show loading state only while the user profile loads the first time (never blank the page once it is showing:
+  // that lost the customer's place and reopened the express box)
+  if (userLoading && !pageShown) {
     console.log('🔄 CHECKOUT - User loading, showing loading spinner');
     return (
       <div className="min-h-screen bg-gray-50 py-8 flex items-center justify-center">
@@ -809,7 +813,15 @@ page: ${typeof window !== 'undefined' ? window.location.host : ''}`}
             {currentStep === 1 && showExpress && (
               // Kept visible while Stripe checks the device (a hidden, zero-height frame may never start on some phones);
               // collapsed only once Stripe says no wallet is available
-              <div className={walletAvailable === false ? 'invisible h-0 overflow-hidden' : 'mb-6'} aria-hidden={walletAvailable === false}>
+              <>
+              {/* Card chosen: the express box is hidden (kept loaded), with a way back to it */}
+              {cardFormOpen && walletAvailable === true && (
+                <button type="button" onClick={() => setCardFormOpen(false)}
+                  className="mb-4 text-sm font-medium text-purple-700 underline">
+                  Pay with Apple Pay or Google Pay instead
+                </button>
+              )}
+              <div className={walletAvailable === false ? 'invisible h-0 overflow-hidden' : (cardFormOpen && walletAvailable === true) ? 'hidden' : 'mb-6'} aria-hidden={walletAvailable === false || (cardFormOpen && walletAvailable === true)}>
                 <Card className="rounded-2xl border border-purple-200 shadow-none">
                   <CardContent className="pt-6 space-y-3">
                     <div>
@@ -852,6 +864,7 @@ page: ${typeof window !== 'undefined' ? window.location.host : ''}`}
                   </div>
                 )}
               </div>
+              </>
             )}
 
             {/* Step 1: Shipping Information */}

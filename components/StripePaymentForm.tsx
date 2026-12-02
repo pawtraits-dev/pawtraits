@@ -56,6 +56,13 @@ export default function StripePaymentForm({
   const elements = useElements()
   const [error, setError] = useState<string | null>(null)
   const [paymentElementReady, setPaymentElementReady] = useState(false)
+  // The customer has already typed their delivery address: use it as the billing address unless they untick the box,
+  // so neither the card box nor a second address box asks for the postcode again. Downloads-only orders have no
+  // delivery address, so the billing address box is shown.
+  const delivery = customerDetails.address
+  const hasDelivery = !!(delivery?.line1?.trim() && delivery?.postal_code?.trim() && delivery?.country)
+  const [sameAsDelivery, setSameAsDelivery] = useState(hasDelivery)
+  const useDelivery = hasDelivery && sameAsDelivery
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -69,12 +76,40 @@ export default function StripePaymentForm({
     setError(null)
 
     try {
+      // The billing address: the delivery address, or what the customer typed in the billing address box.
+      // The card box itself never asks for an address (fields.billingDetails.address = 'never'), so it must be passed here.
+      let billingAddress: { line1: string; line2: string; city: string; postal_code: string; country: string; state: string }
+      let billingName = customerDetails.name
+      if (useDelivery) {
+        billingAddress = {
+          line1: delivery.line1.trim(), line2: (delivery.line2 || '').trim(), city: (delivery.city || '').trim(),
+          postal_code: delivery.postal_code.trim(), country: delivery.country, state: '',
+        }
+      } else {
+        const addressElement = elements.getElement(AddressElement)
+        const result = addressElement ? await addressElement.getValue() : null
+        if (!result || !result.complete) {
+          setError('Please fill in your billing address.')
+          setIsProcessing(false)
+          return
+        }
+        const a = result.value.address
+        billingAddress = {
+          line1: a.line1 || '', line2: a.line2 || '', city: a.city || '', postal_code: a.postal_code || '',
+          country: a.country || '', state: a.state || '',
+        }
+        billingName = result.value.name || billingName
+      }
+
       // Confirm the payment with Stripe
       const { error: confirmError, paymentIntent } = await stripe.confirmPayment({
         elements,
         confirmParams: {
           return_url: `${window.location.origin}/shop/order-confirmation`, // works for guests too
           receipt_email: customerDetails.email,
+          payment_method_data: {
+            billing_details: { name: billingName, email: customerDetails.email, address: billingAddress },
+          },
         },
         redirect: 'if_required', // Only redirect if required by payment method
       })
@@ -137,14 +172,28 @@ export default function StripePaymentForm({
                 type: 'tabs',
                 defaultCollapsed: false,
               },
+              // The address (with the postcode) comes from the delivery address or the billing address box below
+              fields: { billingDetails: { address: 'never' } },
             }}
           />
         </div>
       </div>
 
-      {/* Billing Address */}
+      {/* Billing Address: the delivery address unless unticked */}
       <div className="space-y-4">
-        <h3 className="text-lg font-medium text-gray-900">Billing Address</h3>
+        <h3 className="text-lg font-medium text-gray-900">Billing address</h3>
+        {hasDelivery && (
+          <label className="flex items-start gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={sameAsDelivery}
+              onChange={(e) => setSameAsDelivery(e.target.checked)}
+            />
+            <span>Same as the delivery address</span>
+          </label>
+        )}
+        {!useDelivery && (
         <div className="p-4 border border-gray-200 rounded-lg">
           <AddressElement
             options={{
@@ -162,6 +211,7 @@ export default function StripePaymentForm({
             }}
           />
         </div>
+        )}
       </div>
 
       {/* Error Display */}
