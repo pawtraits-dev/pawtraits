@@ -1,6 +1,7 @@
 /**
- * Stall multi-buy saving: the more stall prints (the print in hand, "stall_print_S|M|L|XL") in one basket,
- * the more comes off in total. Pure and client-safe: the basket, the checkout and the server all use these
+ * Multi-buy saving: the more prints in one basket, the more comes off in total. A print is a stall print (the
+ * print in hand, "stall_print_S|M|L|XL") or an online made-to-order physical print in one of the print media
+ * (setting `multibuy_print_media`); stall and online prints are counted together. Pure and client-safe: the basket, the checkout and the server all use these
  * same functions, so the price shown is the price charged. The amounts are the admin setting
  * `stall_multibuy_pence` (lib/app-settings.ts), never written in code or copy.
  *
@@ -11,6 +12,31 @@ import { isStallProductId } from '@/lib/cart/items';
 
 /** Most one basket may save: a guard against a slip when typing pounds as pence. */
 export const MAX_MULTIBUY_PENCE = 5000;
+
+/**
+ * Media slugs (public.media.slug) whose made-to-order physical prints count towards the multi-buy saving.
+ * Confirmed in db/migrations/2026-09-30-product-catalogue.sql (foamex) and 2026-11-10-print-range-and-xl.sql
+ * (foam-print, art-paper, wood-frame, acrylic-block). Mugs, phone cases and downloads are not in the list.
+ */
+export const DEFAULT_MULTIBUY_PRINT_MEDIA: string[] = ['foamex', 'foam-print', 'art-paper', 'wood-frame', 'acrylic-block'];
+
+/** Error message for an admin write of the print media list, or null when fine. */
+export function validateMultibuyPrintMedia(raw: unknown): string | null {
+  if (!Array.isArray(raw) || raw.length > 20) return 'Must be a list of up to 20 print media';
+  if (!raw.every(v => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,59}$/.test(v))) return 'Each print medium must be a lower-case slug such as "art-paper"';
+  return null;
+}
+
+/** Safe read of the setting: nothing stored or unusable = the default print media. */
+export function parseMultibuyPrintMedia(raw: unknown): string[] {
+  if (raw === undefined || raw === null || validateMultibuyPrintMedia(raw)) return [...DEFAULT_MULTIBUY_PRINT_MEDIA];
+  return Array.from(new Set(raw as string[]));
+}
+
+/** Is a product a made-to-order physical print in one of the print media? Never a download, mug or phone case. */
+export function isMultibuyPrintProduct(productType: unknown, mediumSlug: unknown, printMedia: string[]): boolean {
+  return productType === 'physical_print' && typeof mediumSlug === 'string' && printMedia.includes(mediumSlug);
+}
 
 export interface MultibuyTier { count: number; savingPence: number }
 
@@ -87,19 +113,68 @@ export function basketStallSummary(items: Array<{ productId?: string | null; qua
   return { count, subtotalPence };
 }
 
+type BasketLine = { productId?: string | null; quantity?: number; pricing?: { sale_price?: number } | null; product?: any };
+
+/** The medium slug of a basket line's product as the browser holds it (informational on the client; the server reads its own). */
+function clientMediumSlug(product: any): string | undefined {
+  return product?.medium?.slug ?? product?.media?.slug ?? undefined;
+}
+
+/**
+ * The prints in a basket that count for the multi-buy saving: stall prints (one each) plus online made-to-order
+ * physical prints in `printMedia` (by quantity), and what they cost. Browser side only; the server uses
+ * serverPrintSummary with the products it loaded itself.
+ */
+export function basketPrintSummary(items: BasketLine[], printMedia: string[]): { count: number; subtotalPence: number; stallCount: number } {
+  let count = 0, subtotalPence = 0, stallCount = 0;
+  for (const i of items) {
+    const qty = Math.max(1, Math.floor(i.quantity || 1));
+    const price = i.pricing?.sale_price || 0;
+    if (isStallProductId(i.productId)) { count++; stallCount++; subtotalPence += price * qty; continue; }
+    if (!isMultibuyPrintProduct(i.product?.product_type, clientMediumSlug(i.product), printMedia)) continue;
+    count += qty;
+    subtotalPence += price * qty;
+  }
+  return { count, subtotalPence, stallCount };
+}
+
+/**
+ * The same count from what the server loaded: verified stall prints plus online lines whose product (from the
+ * products table, never the browser) is a physical print in `printMedia`. `unitPence` is the server's price per product.
+ */
+export function serverPrintSummary(input: {
+  stallCount: number;
+  stallTotalPence: number;
+  lines: Array<{ productId: string; quantity: number }>;
+  products: Map<string, { product_type?: unknown; mediumSlug?: unknown }>;
+  unitPence: Map<string, number>;
+  printMedia: string[];
+}): { count: number; subtotalPence: number } {
+  let count = input.stallCount, subtotalPence = input.stallTotalPence;
+  for (const l of input.lines) {
+    const p = input.products.get(l.productId);
+    const unit = input.unitPence.get(l.productId);
+    if (!p || unit === undefined || !isMultibuyPrintProduct(p.product_type, p.mediumSlug, input.printMedia)) continue;
+    count += l.quantity;
+    subtotalPence += unit * l.quantity;
+  }
+  return { count, subtotalPence };
+}
+
 const pounds = (p: number) => `£${(p / 100).toFixed(p % 100 === 0 ? 0 : 2)}`;
 const ORDINALS: Record<number, string> = { 3: 'third', 4: 'fourth', 5: 'fifth', 6: 'sixth', 7: 'seventh', 8: 'eighth', 9: 'ninth', 10: 'tenth' };
 
-/** The calm note under the basket, checkout summary and buy sheet; null when there is nothing to say. */
-export function multibuyMessage(stallLineCount: number, tiers: MultibuyTier[], stallSubtotalPence: number = Infinity): string | null {
+/** The calm note under the basket, checkout summary and buy sheet; null when there is nothing to say. `hasStall` false = an online-only basket (no stall wording). */
+export function multibuyMessage(stallLineCount: number, tiers: MultibuyTier[], stallSubtotalPence: number = Infinity, hasStall: boolean = true): string | null {
   const n = Math.floor(stallLineCount);
   if (!(n >= 1)) return null;
   // The saving actually given (capped at what the prints cost), not the raw tier
   const saving = Number.isFinite(stallSubtotalPence) ? stallMultibuySaving(n, stallSubtotalPence, tiers) : tierSaving(n, tiers);
   const step = nextMultibuyStep(n, tiers);
-  const scan = 'Scan the sticker on the back of it.';
-  if (step && saving === 0) return `Add another print from the stall and save ${pounds(step.totalSavingAfter)}. ${scan}`;
-  if (step) return `You're saving ${pounds(saving)}. Add ${n + 1 in ORDINALS ? `a ${ORDINALS[n + 1]}` : 'another'} print and save ${pounds(step.totalSavingAfter)} in total. ${scan}`;
+  // Online-only baskets: no stall wording and no sticker line
+  const scan = hasStall ? ' Scan the sticker on the back of it.' : '';
+  if (step && saving === 0) return `Add another print${hasStall ? ' from the stall' : ''} and save ${pounds(step.totalSavingAfter)}.${scan}`;
+  if (step) return `You're saving ${pounds(saving)}. Add ${n + 1 in ORDINALS ? `a ${ORDINALS[n + 1]}` : 'another'} print and save ${pounds(step.totalSavingAfter)} in total.${scan}`;
   if (saving > 0) return `Multi-buy: you're saving ${pounds(saving)}.`;
   return null;
 }

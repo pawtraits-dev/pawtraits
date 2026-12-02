@@ -6,6 +6,7 @@ import { shippingQuoteFor } from '@/lib/shipping/rates';
 import { referralRates } from '@/lib/app-settings';
 import { rateFraction } from '@/lib/referrals/rates';
 import { customerReferralEligibility } from '@/lib/referrals/eligibility';
+import { DEFAULT_MULTIBUY_PRINT_MEDIA, serverPrintSummary, stallMultibuySaving, type MultibuyTier } from '@/lib/stall/multibuy';
 
 /**
  * Server-side check of what the browser asks to pay.
@@ -44,11 +45,13 @@ export interface PriceCheckFigures {
 }
 
 /**
- * The goods floor: catalogue price of the goods plus the verified stall prints, less the stall multi-buy saving.
- * The saving can never take more than the stall prints cost (lib/stall/multibuy.ts).
+ * The goods floor: catalogue price of the goods plus the verified stall prints, less the multi-buy saving.
+ * The saving can never take more than the counted prints cost (lib/stall/multibuy.ts): `printSubtotal` is the
+ * stall prints plus the online prints that count (it defaults to the stall total, the stall-only case).
+ * The online prints are already inside `catalogue`.
  */
-export function goodsFloorPence(catalogue: number, stallTotal: number, stallMultibuy: number): number {
-  const saving = Math.min(Math.max(0, stallMultibuy || 0), Math.max(0, stallTotal));
+export function goodsFloorPence(catalogue: number, stallTotal: number, multibuy: number, printSubtotal: number = stallTotal): number {
+  const saving = Math.min(Math.max(0, multibuy || 0), Math.max(0, printSubtotal));
   return catalogue + stallTotal - saving;
 }
 
@@ -80,8 +83,10 @@ export interface PriceCheckRequest {
   orderType: string;
   /** Total of stall prints, already verified against the stall offer, in pence */
   stallTotal: number;
-  /** Stall multi-buy saving the server worked out from the settings (lib/stall/multibuy.ts), in pence; taken off before any other discount */
-  stallMultibuy?: number;
+  /** The multi-buy tiers from the settings (lib/stall/multibuy.ts); [] or missing = no saving. The server works the saving out itself, from the products it loads. */
+  multibuyTiers?: MultibuyTier[];
+  /** Media slugs whose online made-to-order physical prints count (setting multibuy_print_media); missing = the default media */
+  printMedia?: string[];
 }
 
 export interface PriceCheckResult {
@@ -92,6 +97,8 @@ export interface PriceCheckResult {
   discountRate: number;
   rewardsAllowed: number;
   shipping: number;
+  /** The multi-buy saving the server worked out (stall and online prints together), in pence; taken off before any other discount */
+  multibuy: number;
   reason?: string;
   /** What the server confirmed about the referral code: always present. `discount` is pence off the goods, the server's own figure. */
   referral: ReferralOutcome;
@@ -154,7 +161,7 @@ async function isPartnerCode(code: string): Promise<boolean> {
 }
 
 export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheckResult> {
-  const base = { required: 0, floor: 0, paidForGoods: 0, discountRate: 0, rewardsAllowed: 0, shipping: 0, referral: NO_REFERRAL };
+  const base = { required: 0, floor: 0, paidForGoods: 0, discountRate: 0, rewardsAllowed: 0, shipping: 0, multibuy: 0, referral: NO_REFERRAL };
   try {
     const db = serviceClient();
     const items = body.cartItems || [];
@@ -165,6 +172,9 @@ export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheck
     let catalogueFloor = 0;
     let missingPrice = false;
     let needsShipping = false;
+    // Online prints for the multi-buy count: decided here from the products table and the server's own prices, never from the browser
+    let onlinePrints = { count: 0, subtotalPence: 0 };
+    const stallCount = items.filter(i => isStallProductId(i.productId)).length;
     if (catalogueItems.length) {
       const ids = Array.from(new Set(catalogueItems.map(i => i.productId)));
       if (ids.some(id => !UUID.test(id))) {
@@ -190,12 +200,34 @@ export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheck
         }
         // Anything that is not a digital download has to be posted
         // (same rule as itemNeedsShipping in lib/cart/items.ts; if the lookup fails, delivery is not insisted on)
-        const { data: products } = await db.from('products').select('*').in('id', ids);
+        const { data: products, error: productsError } = await db.from('products').select('*').in('id', ids);
+        if (productsError) throw productsError;
         if (products) needsShipping = products.some((p: any) => itemNeedsShipping({ productId: p.id, product: p }));
+        // Which of them are prints for the multi-buy: the product's own type and its medium's slug
+        const tiersOn = (body.multibuyTiers || []).length > 0;
+        if (tiersOn && products) {
+          const mediumIds = Array.from(new Set(products.map((p: any) => p.medium_id).filter(Boolean)));
+          const slugById = new Map<string, string>();
+          if (mediumIds.length) {
+            const { data: media, error: mediaError } = await db.from('media').select('id, slug').in('id', mediumIds);
+            if (mediaError) throw mediaError;
+            for (const m of media ?? []) slugById.set(m.id, m.slug);
+          }
+          const known = new Map<string, { product_type?: unknown; mediumSlug?: unknown }>();
+          for (const p of products as any[]) known.set(p.id, { product_type: p.product_type, mediumSlug: slugById.get(p.medium_id) });
+          onlinePrints = serverPrintSummary({
+            stallCount: 0, stallTotalPence: 0,
+            lines: catalogueItems.map(i => ({ productId: i.productId, quantity: i.quantity })),
+            products: known, unitPence: min, printMedia: body.printMedia ?? DEFAULT_MULTIBUY_PRINT_MEDIA,
+          });
+        }
       }
     }
 
-    const floor = goodsFloorPence(catalogueFloor, body.stallTotal, body.stallMultibuy || 0);
+    // One saving for the basket: stall prints and online prints counted together, never more than those prints cost
+    const printSubtotal = body.stallTotal + onlinePrints.subtotalPence;
+    const multibuy = stallMultibuySaving(stallCount + onlinePrints.count, printSubtotal, body.multibuyTiers || []);
+    const floor = goodsFloorPence(catalogueFloor, body.stallTotal, multibuy, printSubtotal);
 
     // 2. Delivery: the server's flat rate for the country where it has one
     let shipping = 0;
@@ -239,7 +271,7 @@ export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheck
     }
 
     const verdict = evaluatePriceCheck({ amount: body.amount, goodsFloor: floor, shipping, discountRate, rewardsAllowed });
-    const result: PriceCheckResult = { ...verdict, floor, discountRate, rewardsAllowed, shipping, referral };
+    const result: PriceCheckResult = { ...verdict, floor, discountRate, rewardsAllowed, shipping, multibuy, referral };
 
     // A product with no current price in this currency cannot be priced by the server:
     // never better than "low", so the order is looked at before anything is printed.

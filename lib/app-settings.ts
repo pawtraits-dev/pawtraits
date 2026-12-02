@@ -1,7 +1,7 @@
 import { serviceClient } from '@/lib/qr/server';
 import { cleanPct } from '@/lib/referrals/rates';
 import { DEFAULT_SELF_PRINT_MATERIALS } from '@/lib/fulfillment/shared';
-import { DEFAULT_MULTIBUY_PENCE, parseMultibuyTiers, validateMultibuyPence, type MultibuyTier } from '@/lib/stall/multibuy';
+import { DEFAULT_MULTIBUY_PENCE, DEFAULT_MULTIBUY_PRINT_MEDIA, parseMultibuyPrintMedia, parseMultibuyTiers, validateMultibuyPence, validateMultibuyPrintMedia, type MultibuyTier } from '@/lib/stall/multibuy';
 
 /**
  * Admin-controlled settings stored in public.app_settings (key → jsonb).
@@ -14,6 +14,8 @@ export const SETTING_DEFAULTS = {
   stall_online_discount_pct: 0,
   /** Stall multi-buy: number of stall prints in one basket → TOTAL saving in pence ({} = off). Admin → Guest & Stall Settings. */
   stall_multibuy_pence: DEFAULT_MULTIBUY_PENCE as Record<string, number>,
+  /** Multi-buy: media slugs whose made-to-order physical prints count towards the saving (stall prints always count). No row = these. */
+  multibuy_print_media: DEFAULT_MULTIBUY_PRINT_MEDIA as string[],
   welcome_gift_enabled: true,
   /** Where new paid orders with posted prints go */
   default_fulfillment_provider: 'self_print' as FulfillmentMode,
@@ -116,6 +118,23 @@ export async function getStallMultibuyTiers(): Promise<MultibuyTier[]> {
   }
 }
 
+/** Pure: what a read of the print media row means. No row, a failed read or an unusable value = the default print media. */
+export function multibuyPrintMediaFromRead(read: { data: { value: unknown } | null; error: unknown }): string[] {
+  if (read.error) return parseMultibuyPrintMedia(undefined);
+  return parseMultibuyPrintMedia(read.data ? read.data.value : undefined);
+}
+
+/** The print media that count for the multi-buy saving, for the server and the public route. */
+export async function getMultibuyPrintMedia(): Promise<string[]> {
+  try {
+    const { data, error } = await serviceClient().from('app_settings').select('value').eq('key', 'multibuy_print_media').maybeSingle();
+    return multibuyPrintMediaFromRead({ data, error });
+  } catch (e) {
+    console.warn('app_settings read failed for multibuy_print_media, using the default media', e);
+    return parseMultibuyPrintMedia(undefined);
+  }
+}
+
 export async function getAllSettings(): Promise<Record<string, { value: unknown; description: string | null; updated_at: string | null }>> {
   const { data, error } = await serviceClient().from('app_settings').select('key, value, description, updated_at');
   if (error) throw error;
@@ -144,6 +163,8 @@ export function validateSetting(key: string, value: unknown): string | null {
       return typeof value === 'number' && value >= 0 && value <= 100 ? null : 'Must be 0–100';
     case 'stall_multibuy_pence':
       return validateMultibuyPence(value);
+    case 'multibuy_print_media':
+      return validateMultibuyPrintMedia(value);
     case 'default_fulfillment_provider':
       return value === 'self_print' || value === 'gelato' || value === 'split' ? null : 'Must be "self_print", "gelato" or "split"';
     case 'self_print_materials':

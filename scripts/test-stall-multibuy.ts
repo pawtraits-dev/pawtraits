@@ -8,7 +8,8 @@ import { stallMultibuySaving as save, nextMultibuyStep as next, parseMultibuyTie
 import { evaluatePriceCheck as evalCheck, goodsFloorPence } from '../lib/checkout/price-check';
 import { SETTING_DEFAULTS, validateSetting, multibuyTiersFromRead } from '../lib/app-settings';
 import { resolveStallSize } from '../lib/stall/offer';
-import { orderMultibuyPence } from '../lib/stall/multibuy';
+import { orderMultibuyPence, basketPrintSummary, serverPrintSummary, parseMultibuyPrintMedia, validateMultibuyPrintMedia, isMultibuyPrintProduct, DEFAULT_MULTIBUY_PRINT_MEDIA } from '../lib/stall/multibuy';
+import { multibuyPrintMediaFromRead } from '../lib/app-settings';
 
 let n = 0;
 const eq = (a: unknown, b: unknown, m: string) => { assert.deepEqual(a, b, m); n++; };
@@ -148,6 +149,98 @@ eq(orderMultibuyPence(null), 0, 'null');
   const s4 = basket([stall('S', 2000), stall('S', 2000), stall('M', 3000), download(900)]);
   eq(save(s4.count, s4.subtotalPence, T), 1500, 'three stall prints save £15; the download is still full price');
   ok(save(s4.count, s4.subtotalPence, T) <= s4.subtotalPence, 'the saving never exceeds what the stall prints cost');
+}
+
+// ---- Online prints count too (one saving for stall + online prints) ----
+{
+  const T2 = parse(DEFAULT_MULTIBUY_PENCE);
+  const PM = DEFAULT_MULTIBUY_PRINT_MEDIA;
+  eq(PM, ['foamex', 'foam-print', 'art-paper', 'wood-frame', 'acrylic-block'], 'default print media');
+  eq(SETTING_DEFAULTS.multibuy_print_media, PM, 'default print media in settings');
+  eq(parseMultibuyPrintMedia(undefined), PM, 'missing setting = default media');
+  eq(parseMultibuyPrintMedia(null), PM, 'null setting = default media');
+  eq(parseMultibuyPrintMedia('foamex'), PM, 'unusable setting = default media');
+  eq(parseMultibuyPrintMedia(['Foamex!']), PM, 'bad slug = default media');
+  eq(parseMultibuyPrintMedia(['art-paper']), ['art-paper'], 'a valid list is used');
+  eq(parseMultibuyPrintMedia([]), [], 'an empty list means no online media count');
+  eq(multibuyPrintMediaFromRead({ data: null, error: null }), PM, 'no row = default media');
+  eq(multibuyPrintMediaFromRead({ data: null, error: new Error('x') }), PM, 'failed read = default media');
+  eq(multibuyPrintMediaFromRead({ data: { value: ['wood-frame'] }, error: null }), ['wood-frame'], 'stored list is read');
+  eq(validateSetting('multibuy_print_media', ['foamex']), null, 'valid setting');
+  ok(validateSetting('multibuy_print_media', 'foamex') !== null, 'a string is not a list');
+  ok(validateSetting('multibuy_print_media', [3]) !== null, 'numbers are not slugs');
+  ok(validateMultibuyPrintMedia(Array.from({ length: 21 }, (_, i) => `m${i}`)) !== null, 'at most 20 media');
+
+  const line = (medium: string | null, type: string, pence: number, quantity = 1, productId = 'a1111111-0000-4000-8000-000000000001') =>
+    ({ productId, quantity, pricing: { sale_price: pence }, product: { product_type: type, medium: medium ? { slug: medium } : undefined } });
+  const stall = (size: string, pence: number) => ({ productId: `stall_print_${size}`, quantity: 1, pricing: { sale_price: pence } });
+  const saving = (items: any[]) => { const b = basketPrintSummary(items, PM); return save(b.count, b.subtotalPence, T2); };
+
+  eq(saving([line('foamex', 'physical_print', 2500), line('foamex', 'physical_print', 3500)]), 500, '2 online foamex prints save £5');
+  eq(saving([line('art-paper', 'physical_print', 2000, 3)]), 1500, '3 art-paper prints in one line (quantity 3) save £15');
+  eq(saving([stall('M', 3000), line('wood-frame', 'physical_print', 4000)]), 500, '1 stall + 1 online print save £5');
+  eq(saving([line('foam-print', 'physical_print', 5000), line('acrylic-block', 'physical_print', 5000), line('art-paper', 'physical_print', 1500)]), 1500, 'three online prints in three media save £15');
+  eq(saving([line('mug', 'physical_print', 1200), line('mug', 'physical_print', 1200)]), 0, '2 mugs: no saving');
+  eq(saving([line('foamex', 'physical_print', 2500), line('mug', 'physical_print', 1200)]), 0, '1 print + 1 mug: no saving');
+  eq(saving([line('phone-case', 'physical_print', 2500), line('phone-case', 'physical_print', 2500)]), 0, 'phone cases never count');
+  eq(saving([line('foamex', 'physical_print', 2500), line('phone-case', 'physical_print', 2500)]), 0, '1 print + 1 phone case: no saving');
+  eq(saving([line('digital', 'digital_download', 900, 3)]), 0, 'downloads never count');
+  eq(saving([line('foamex', 'digital_download', 900), line('foamex', 'digital_download', 900)]), 0, 'a download never counts, even with a print medium');
+  eq(saving([line('foamex', 'physical_print', 2500), line('digital', 'digital_download', 900)]), 0, '1 print + 1 download: no saving');
+  eq(saving([line(null, 'physical_print', 2500), line(null, 'physical_print', 2500)]), 0, 'no medium known: not counted');
+  eq(saving([{ productId: 'x', quantity: 2, pricing: { sale_price: 2500 } }]), 0, 'no product object: not counted');
+  eq(basketPrintSummary([stall('S', 2000), line('foamex', 'physical_print', 2500, 2)], PM), { count: 3, subtotalPence: 7000, stallCount: 1 }, 'stall + quantity 2 online: count 3, subtotal 70');
+  eq(basketPrintSummary([line('art-paper', 'physical_print', 2000, 2)], ['foamex']), { count: 0, subtotalPence: 0, stallCount: 0 }, 'a medium not in the setting does not count');
+  ok(isMultibuyPrintProduct('physical_print', 'foamex', PM) && !isMultibuyPrintProduct('hybrid', 'foamex', PM), 'only physical prints');
+  // Cap at the print subtotal
+  const capB = basketPrintSummary([line('foamex', 'physical_print', 100), line('foamex', 'physical_print', 150)], PM);
+  eq(save(capB.count, capB.subtotalPence, T2), 250, 'saving capped at what the prints cost (£2.50 of £5)');
+  eq(basket([stall('M', 3000), line('foamex', 'physical_print', 2500) as any]).count, 1, 'basketStallSummary still counts stall lines only');
+
+  // Server counting from loaded products: the browser's claims are not consulted
+  const products = new Map<string, any>([
+    ['p1', { product_type: 'physical_print', mediumSlug: 'foamex' }],
+    ['p2', { product_type: 'physical_print', mediumSlug: 'mug' }],
+    ['p3', { product_type: 'digital_download', mediumSlug: 'digital' }],
+    ['p4', { product_type: 'physical_print', mediumSlug: 'art-paper' }],
+  ]);
+  const unitPence = new Map<string, number>([['p1', 2500], ['p2', 1200], ['p3', 900], ['p4', 2000]]);
+  const sp = (lines: Array<{ productId: string; quantity: number }>, stallCount = 0, stallTotalPence = 0) => serverPrintSummary({ stallCount, stallTotalPence, lines, products, unitPence, printMedia: PM });
+  eq(sp([{ productId: 'p1', quantity: 2 }]), { count: 2, subtotalPence: 5000 }, 'server: 2 foamex prints');
+  eq(sp([{ productId: 'p1', quantity: 1 }, { productId: 'p2', quantity: 1 }, { productId: 'p3', quantity: 2 }]), { count: 1, subtotalPence: 2500 }, 'server: mug and downloads do not count');
+  eq(sp([{ productId: 'p4', quantity: 1 }], 1, 3000), { count: 2, subtotalPence: 5000 }, 'server: stall + online combine');
+  eq(sp([{ productId: 'unknown', quantity: 5 }]), { count: 0, subtotalPence: 0 }, 'server: a product it did not load never counts');
+  eq(serverPrintSummary({ stallCount: 0, stallTotalPence: 0, lines: [{ productId: 'p1', quantity: 2 }], products, unitPence: new Map(), printMedia: PM }), { count: 0, subtotalPence: 0 }, 'server: no price, no count');
+  // Client and server give the same count and subtotal for the same basket
+  const clientB = basketPrintSummary([stall('M', 3000), line('foamex', 'physical_print', 2500, 2, 'p1'), line('mug', 'physical_print', 1200, 1, 'p2'), line('digital', 'digital_download', 900, 1, 'p3')], PM);
+  const serverB = sp([{ productId: 'p1', quantity: 2 }, { productId: 'p2', quantity: 1 }, { productId: 'p3', quantity: 1 }], 1, 3000);
+  eq([clientB.count, clientB.subtotalPence], [serverB.count, serverB.subtotalPence], 'client and server agree on the same basket');
+
+  // Price-check floor with online prints, the saving and a referral rate (10%)
+  const online = sp([{ productId: 'p1', quantity: 2 }]);              // 2 x £25 = £50
+  const sv = save(online.count, online.subtotalPence, T2);              // £5
+  eq(sv, 500, 'floor test: saving is £5');
+  const fl = goodsFloorPence(online.subtotalPence, 0, sv, online.subtotalPence);
+  eq(fl, 4500, 'floor = £50 - £5');
+  const required = Math.round(fl * 0.9);                                // 10% referral after the saving = £40.50
+  eq(required, 4050, 'referral taken from the goods after the saving');
+  const chk = (paid: number, floorV = fl) => evalCheck({ amount: paid + 500, goodsFloor: floorV, shipping: 500, discountRate: 0.10, rewardsAllowed: 0 }).status;
+  eq(chk(required), 'ok', 'exact amount with the saving and referral is ok');
+  eq(chk(required - 500), 'low', '£5 under is low');
+  eq(chk(Math.round(online.subtotalPence * 0.9)), 'ok', 'a customer who skipped the saving (paid more) is not low');
+  eq(goodsFloorPence(4000, 3000, 500, 3000 + 2500), 6500, 'floor: stall + online, one saving of £5');
+  eq(goodsFloorPence(1000, 0, 1500, 1000), 0, 'floor: saving capped at the print subtotal');
+  eq(goodsFloorPence(3000, 0, 1500, 1000), 2000, 'floor: a mug in the basket is not discounted beyond the print subtotal');
+
+  // Wording for online-only baskets (no stall print)
+  eq(msg(1, T2, Infinity, false), 'Add another print and save £5.', 'online note for 1 print');
+  eq(msg(2, T2, Infinity, false), "You're saving £5. Add a third print and save £15 in total.", 'online note for 2 prints');
+  eq(msg(3, T2, Infinity, false), "Multi-buy: you're saving £15.", 'online note for 3 prints');
+  eq(msg(5, T2, Infinity, false), "Multi-buy: you're saving £15.", 'online note for 5 prints');
+  eq(msg(0, T2, Infinity, false), null, 'no prints, no note');
+  eq(msg(2, [], Infinity, false), null, 'tiers off, no note');
+  eq(msg(1, T2, Infinity, true), 'Add another print from the stall and save £5. Scan the sticker on the back of it.', 'a stall print keeps the stall wording');
+  eq(msg(2, T2, Infinity, true), "You're saving £5. Add a third print and save £15 in total. Scan the sticker on the back of it.", 'a stall print keeps the stall wording at 2');
 }
 
 console.log(`test-stall-multibuy: ${n} passed`);

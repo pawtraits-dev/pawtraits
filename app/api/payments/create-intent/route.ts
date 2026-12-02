@@ -10,7 +10,7 @@ import { serviceClient } from '@/lib/qr/server';
 import { isStallProductId, stallSizeFromProductId } from '@/lib/cart/items';
 import { getStallOffer } from '@/lib/stall/offer';
 import { stallMultibuySaving } from '@/lib/stall/multibuy';
-import { getStallMultibuyTiers } from '@/lib/app-settings';
+import { getMultibuyPrintMedia, getStallMultibuyTiers } from '@/lib/app-settings';
 import { runPriceCheck, invalidCartLine } from '@/lib/checkout/price-check';
 import { framedLineProblem } from '@/lib/frames/server';
 
@@ -54,7 +54,7 @@ interface CreatePaymentIntentRequest {
   }>;
   referralCode?: string;
   referralDiscount?: number; // Discount amount in pence
-  stallMultibuy?: number; // Stall multi-buy saving the browser took off, in pence (only used to decide what is recorded; the charge is checked against the server's own figure)
+  stallMultibuy?: number; // Multi-buy saving the browser took off, in pence (only used to decide what is recorded; the charge is checked against the server's own figure)
   rewardRedemption?: number; // Reward amount redeemed in pence
   // Shipping option data
   shippingOption?: {
@@ -276,8 +276,10 @@ export async function POST(request: NextRequest) {
     if (stallItems.length) metadata.salesChannel = 'stall_online_payment';
     // Verified above: each stall line is quantity 1 at the stall offer price
     const stallTotal = stallItems.reduce((sum, i) => sum + i.unitPrice, 0);
-    // Multi-buy saving on the stall prints: the server's own figure from the setting (the browser's is never trusted)
-    const stallMultibuy = stallMultibuySaving(stallItems.length, stallTotal, await getStallMultibuyTiers());
+    // Multi-buy saving: the server's own figure from the settings and from products it loads itself (the browser's is never trusted).
+    // Stall prints and online made-to-order prints count together; runPriceCheck does the counting.
+    const multibuyTiers = await getStallMultibuyTiers();
+    const printMedia = await getMultibuyPrintMedia();
 
     if (body.customerPhone) metadata.customerPhone = String(body.customerPhone).slice(0, 30);
     if (body.marketingOptIn) metadata.marketingOptIn = 'true';
@@ -299,10 +301,13 @@ export async function POST(request: NextRequest) {
       rewardRedemption: body.rewardRedemption,
       orderType,
       stallTotal,
-      stallMultibuy,
+      multibuyTiers,
+      printMedia,
     });
     const enforcePriceCheck = process.env.PRICE_CHECK_MODE !== 'log';
     metadata.priceCheck = priceCheck.status;
+    // If the check could not run, fall back to the stall prints alone (as before online prints counted)
+    const stallMultibuy = priceCheck.status === 'unchecked' ? stallMultibuySaving(stallItems.length, stallTotal, multibuyTiers) : priceCheck.multibuy;
     // Record the multi-buy saving only as far as the browser took it off (an old page that did not apply it paid more): the server's figure, capped at the browser's
     const stallMultibuyRecorded = Math.min(stallMultibuy, Math.max(0, Math.round(Number(body.stallMultibuy) || 0)));
     if (stallMultibuyRecorded > 0) metadata.stallMultibuy = String(stallMultibuyRecorded);

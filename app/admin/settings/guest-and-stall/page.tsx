@@ -85,8 +85,8 @@ export default function GuestAndStallSettingsPage() {
             <Button className="mt-2" disabled={saving === 'stall_prices_pence'} onClick={() => save('stall_prices_pence', draft.stall_prices_pence)}>Save prices</Button>
           </div>
           <div>
-            <span className="font-medium">Multi-buy saving (stall prints)</span>
-            <p className="text-xs text-gray-500">The total taken off when one shopper pays for several stall prints in one basket. Only prints taken home from the stall count. Set both to 0 to switch it off.</p>
+            <span className="font-medium">Multi-buy saving (prints, at the stall and online)</span>
+            <p className="text-xs text-gray-500">The total taken off when one shopper buys several prints in one basket. Stall prints and online prints (foamex, art paper, wood frame, acrylic block) count together. Mugs, phone cases and digital downloads do not. Set both to 0 to switch it off.</p>
             <div className="grid grid-cols-2 gap-3 mt-2">
               {([['2', '2 prints: save £'], ['3', '3 or more prints: save £']] as const).map(([k, label]) => (
                 <label key={k}>
