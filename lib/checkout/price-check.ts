@@ -6,7 +6,7 @@ import { shippingQuoteFor } from '@/lib/shipping/rates';
 import { referralRates } from '@/lib/app-settings';
 import { rateFraction } from '@/lib/referrals/rates';
 import { customerReferralEligibility } from '@/lib/referrals/eligibility';
-import { DEFAULT_MULTIBUY_PRINT_MEDIA, serverPrintSummary, stallMultibuySaving, type MultibuyTier } from '@/lib/stall/multibuy';
+import { serverPrintSummary, stallMultibuySaving, type MultibuyTier } from '@/lib/stall/multibuy';
 
 /**
  * Server-side check of what the browser asks to pay.
@@ -160,6 +160,42 @@ async function isPartnerCode(code: string): Promise<boolean> {
   return !!data;
 }
 
+/** The slice of the Supabase client that loadProductFacts uses (so it can be tested with a mock). */
+export interface ProductFactsDb {
+  from(table: string): { select(cols: string): { in(col: string, values: string[]): PromiseLike<{ data: any[] | null; error: unknown }> } };
+}
+
+/**
+ * From the products table: does anything need posting (same rule as itemNeedsShipping in lib/cart/items.ts), and how many
+ * online prints count for the multi-buy (type and medium from the products and media tables, prices from the server's own `unitPence`).
+ * Never throws on a read error: a failed products read means delivery is not insisted on and no online prints count;
+ * a failed media read means no online prints count. The amount is still checked, so the worst case is an order held as "low".
+ */
+export async function loadProductFacts(
+  db: ProductFactsDb,
+  lines: Array<{ productId: string; quantity: number }>,
+  unitPence: Map<string, number>,
+  tiers: MultibuyTier[],
+  printMedia: string[],
+): Promise<{ needsShipping: boolean; onlinePrints: { count: number; subtotalPence: number } }> {
+  const none = { count: 0, subtotalPence: 0 };
+  const ids = Array.from(new Set(lines.map(l => l.productId)));
+  const { data: products, error: productsError } = await db.from('products').select('*').in('id', ids);
+  if (productsError || !products) return { needsShipping: false, onlinePrints: none };
+  const needsShipping = products.some((p: any) => itemNeedsShipping({ productId: p.id, product: p }));
+  if (!tiers.length) return { needsShipping, onlinePrints: none };
+  const mediumIds = Array.from(new Set(products.map((p: any) => p.medium_id).filter(Boolean))) as string[];
+  const slugById = new Map<string, string>();
+  if (mediumIds.length) {
+    const { data: media, error: mediaError } = await db.from('media').select('id, slug').in('id', mediumIds);
+    if (mediaError || !media) return { needsShipping, onlinePrints: none };
+    for (const m of media) slugById.set(m.id, m.slug);
+  }
+  const known = new Map<string, { product_type?: unknown; mediumSlug?: unknown }>();
+  for (const p of products) known.set(p.id, { product_type: p.product_type, mediumSlug: slugById.get(p.medium_id) });
+  return { needsShipping, onlinePrints: serverPrintSummary({ stallCount: 0, stallTotalPence: 0, lines, products: known, unitPence, printMedia }) };
+}
+
 export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheckResult> {
   const base = { required: 0, floor: 0, paidForGoods: 0, discountRate: 0, rewardsAllowed: 0, shipping: 0, multibuy: 0, referral: NO_REFERRAL };
   try {
@@ -198,29 +234,10 @@ export async function runPriceCheck(body: PriceCheckRequest): Promise<PriceCheck
           if (m === undefined) { missingPrice = true; continue; }
           catalogueFloor += m * i.quantity;
         }
-        // Anything that is not a digital download has to be posted
-        // (same rule as itemNeedsShipping in lib/cart/items.ts; if the lookup fails, delivery is not insisted on)
-        const { data: products, error: productsError } = await db.from('products').select('*').in('id', ids);
-        if (productsError) throw productsError;
-        if (products) needsShipping = products.some((p: any) => itemNeedsShipping({ productId: p.id, product: p }));
-        // Which of them are prints for the multi-buy: the product's own type and its medium's slug
-        const tiersOn = (body.multibuyTiers || []).length > 0;
-        if (tiersOn && products) {
-          const mediumIds = Array.from(new Set(products.map((p: any) => p.medium_id).filter(Boolean)));
-          const slugById = new Map<string, string>();
-          if (mediumIds.length) {
-            const { data: media, error: mediaError } = await db.from('media').select('id, slug').in('id', mediumIds);
-            if (mediaError) throw mediaError;
-            for (const m of media ?? []) slugById.set(m.id, m.slug);
-          }
-          const known = new Map<string, { product_type?: unknown; mediumSlug?: unknown }>();
-          for (const p of products as any[]) known.set(p.id, { product_type: p.product_type, mediumSlug: slugById.get(p.medium_id) });
-          onlinePrints = serverPrintSummary({
-            stallCount: 0, stallTotalPence: 0,
-            lines: catalogueItems.map(i => ({ productId: i.productId, quantity: i.quantity })),
-            products: known, unitPence: min, printMedia: body.printMedia ?? DEFAULT_MULTIBUY_PRINT_MEDIA,
-          });
-        }
+        // Delivery and the multi-buy count come from the products table (read errors only skip them: the amount is still checked)
+        const facts = await loadProductFacts(db as unknown as ProductFactsDb, catalogueItems, min, body.multibuyTiers || [], body.printMedia ?? []);
+        needsShipping = facts.needsShipping;
+        onlinePrints = facts.onlinePrints;
       }
     }
 

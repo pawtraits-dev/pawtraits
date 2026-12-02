@@ -118,9 +118,9 @@ export async function getStallMultibuyTiers(): Promise<MultibuyTier[]> {
   }
 }
 
-/** Pure: what a read of the print media row means. No row, a failed read or an unusable value = the default print media. */
+/** Pure: what a read of the print media row means. No row = the default print media; a failed read or an unusable stored value = [] (online prints off). */
 export function multibuyPrintMediaFromRead(read: { data: { value: unknown } | null; error: unknown }): string[] {
-  if (read.error) return parseMultibuyPrintMedia(undefined);
+  if (read.error) return [];
   return parseMultibuyPrintMedia(read.data ? read.data.value : undefined);
 }
 
@@ -130,8 +130,8 @@ export async function getMultibuyPrintMedia(): Promise<string[]> {
     const { data, error } = await serviceClient().from('app_settings').select('value').eq('key', 'multibuy_print_media').maybeSingle();
     return multibuyPrintMediaFromRead({ data, error });
   } catch (e) {
-    console.warn('app_settings read failed for multibuy_print_media, using the default media', e);
-    return parseMultibuyPrintMedia(undefined);
+    console.warn('app_settings read failed for multibuy_print_media, online prints off', e);
+    return [];
   }
 }
 

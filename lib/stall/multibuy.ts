@@ -27,9 +27,10 @@ export function validateMultibuyPrintMedia(raw: unknown): string | null {
   return null;
 }
 
-/** Safe read of the setting: nothing stored or unusable = the default print media. */
+/** Safe read of the setting: nothing stored (undefined) = the default print media; a stored value that cannot be used = [] (online prints off: never guess towards a saving). */
 export function parseMultibuyPrintMedia(raw: unknown): string[] {
-  if (raw === undefined || raw === null || validateMultibuyPrintMedia(raw)) return [...DEFAULT_MULTIBUY_PRINT_MEDIA];
+  if (raw === undefined) return [...DEFAULT_MULTIBUY_PRINT_MEDIA];
+  if (validateMultibuyPrintMedia(raw)) return [];
   return Array.from(new Set(raw as string[]));
 }
 
@@ -173,7 +174,7 @@ export function multibuyMessage(stallLineCount: number, tiers: MultibuyTier[], s
   const step = nextMultibuyStep(n, tiers);
   // Online-only baskets: no stall wording and no sticker line
   const scan = hasStall ? ' Scan the sticker on the back of it.' : '';
-  if (step && saving === 0) return `Add another print${hasStall ? ' from the stall' : ''} and save ${pounds(step.totalSavingAfter)}.${scan}`;
+  if (step && saving === 0) return `Add another print and save ${pounds(step.totalSavingAfter)}.${scan}`;
   if (step) return `You're saving ${pounds(saving)}. Add ${n + 1 in ORDINALS ? `a ${ORDINALS[n + 1]}` : 'another'} print and save ${pounds(step.totalSavingAfter)} in total.${scan}`;
   if (saving > 0) return `Multi-buy: you're saving ${pounds(saving)}.`;
   return null;

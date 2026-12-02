@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { basketPrintSummary, DEFAULT_MULTIBUY_PRINT_MEDIA, multibuyMessage, stallMultibuySaving, type MultibuyTier } from '@/lib/stall/multibuy';
+import { basketPrintSummary, multibuyMessage, stallMultibuySaving, type MultibuyTier } from '@/lib/stall/multibuy';
 
 let cached: { tiers: MultibuyTier[]; printMedia: string[]; at: number } | null = null;
 /** How long tiers are trusted in the browser; the checkout page always asks again when it opens. */
@@ -13,7 +13,7 @@ export const MULTIBUY_TIERS_TTL_MS = 60_000;
  */
 export function useMultibuyConfig(opts: { refetchOnMount?: boolean } = {}): { tiers: MultibuyTier[]; printMedia: string[] } {
   const fresh = () => !!cached && Date.now() - cached.at < MULTIBUY_TIERS_TTL_MS;
-  const [cfg, setCfg] = useState<{ tiers: MultibuyTier[]; printMedia: string[] }>(cached ? { tiers: cached.tiers, printMedia: cached.printMedia } : { tiers: [], printMedia: DEFAULT_MULTIBUY_PRINT_MEDIA });
+  const [cfg, setCfg] = useState<{ tiers: MultibuyTier[]; printMedia: string[] }>(cached ? { tiers: cached.tiers, printMedia: cached.printMedia } : { tiers: [], printMedia: [] });
   useEffect(() => {
     if (fresh() && !opts.refetchOnMount) { setCfg({ tiers: cached!.tiers, printMedia: cached!.printMedia }); return; }
     let live = true;
@@ -23,7 +23,7 @@ export function useMultibuyConfig(opts: { refetchOnMount?: boolean } = {}): { ti
         if (j && Array.isArray(j.tiers)) {
           cached = {
             tiers: j.tiers.filter((t: any) => Number.isInteger(t?.count) && Number.isInteger(t?.savingPence)),
-            printMedia: Array.isArray(j.printMedia) ? j.printMedia.filter((m: any) => typeof m === 'string') : DEFAULT_MULTIBUY_PRINT_MEDIA,
+            printMedia: Array.isArray(j.printMedia) ? j.printMedia.filter((m: any) => typeof m === 'string') : [],
             at: Date.now(),
           };
           if (live) setCfg({ tiers: cached.tiers, printMedia: cached.printMedia });

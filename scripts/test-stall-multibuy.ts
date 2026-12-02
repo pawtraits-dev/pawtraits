@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { stallMultibuySaving as save, nextMultibuyStep as next, parseMultibuyTiers as parse, validateMultibuyPence as validate, multibuyMessage as msg, marginalMultibuySaving as marginal, basketStallSummary as basket, DEFAULT_MULTIBUY_PENCE } from '../lib/stall/multibuy';
-import { evaluatePriceCheck as evalCheck, goodsFloorPence } from '../lib/checkout/price-check';
+import { evaluatePriceCheck as evalCheck, goodsFloorPence, loadProductFacts } from '../lib/checkout/price-check';
 import { SETTING_DEFAULTS, validateSetting, multibuyTiersFromRead } from '../lib/app-settings';
 import { resolveStallSize } from '../lib/stall/offer';
 import { orderMultibuyPence, basketPrintSummary, serverPrintSummary, parseMultibuyPrintMedia, validateMultibuyPrintMedia, isMultibuyPrintProduct, DEFAULT_MULTIBUY_PRINT_MEDIA } from '../lib/stall/multibuy';
@@ -59,12 +59,12 @@ eq(next(1, []), null, 'off: no step');
 
 // Words (amounts come from the tiers)
 eq(msg(0, T), null, 'no prints: no note');
-eq(msg(1, T), 'Add another print from the stall and save £5. Scan the sticker on the back of it.', 'message for 1');
+eq(msg(1, T), 'Add another print and save £5. Scan the sticker on the back of it.', 'message for 1');
 eq(msg(2, T), "You're saving £5. Add a third print and save £15 in total. Scan the sticker on the back of it.", 'message for 2');
 eq(msg(3, T), "Multi-buy: you're saving £15.", 'message for 3');
 eq(msg(7, T), "Multi-buy: you're saving £15.", 'message for 7');
 eq(msg(2, []), null, 'off: no note');
-eq(msg(1, parse({ '2': 750, '3': 2000 })), 'Add another print from the stall and save £7.50. Scan the sticker on the back of it.', 'amounts follow the setting');
+eq(msg(1, parse({ '2': 750, '3': 2000 })), 'Add another print and save £7.50. Scan the sticker on the back of it.', 'amounts follow the setting');
 
 // Joining a basket: the extra saving the buy sheet takes off the total shown
 eq(marginal(0, 0, 3000, T), 0, 'first print: nothing off');
@@ -158,13 +158,14 @@ eq(orderMultibuyPence(null), 0, 'null');
   eq(PM, ['foamex', 'foam-print', 'art-paper', 'wood-frame', 'acrylic-block'], 'default print media');
   eq(SETTING_DEFAULTS.multibuy_print_media, PM, 'default print media in settings');
   eq(parseMultibuyPrintMedia(undefined), PM, 'missing setting = default media');
-  eq(parseMultibuyPrintMedia(null), PM, 'null setting = default media');
-  eq(parseMultibuyPrintMedia('foamex'), PM, 'unusable setting = default media');
-  eq(parseMultibuyPrintMedia(['Foamex!']), PM, 'bad slug = default media');
+  eq(parseMultibuyPrintMedia(null), [], 'a stored null is unusable = online off');
+  eq(parseMultibuyPrintMedia('foamex'), [], 'unusable stored value = online off');
+  eq(parseMultibuyPrintMedia(['Foamex!']), [], 'bad slug = online off');
   eq(parseMultibuyPrintMedia(['art-paper']), ['art-paper'], 'a valid list is used');
   eq(parseMultibuyPrintMedia([]), [], 'an empty list means no online media count');
   eq(multibuyPrintMediaFromRead({ data: null, error: null }), PM, 'no row = default media');
-  eq(multibuyPrintMediaFromRead({ data: null, error: new Error('x') }), PM, 'failed read = default media');
+  eq(multibuyPrintMediaFromRead({ data: null, error: new Error('x') }), [], 'failed read = online prints off');
+  eq(multibuyPrintMediaFromRead({ data: { value: 'junk' }, error: null }), [], 'unusable stored value = online prints off');
   eq(multibuyPrintMediaFromRead({ data: { value: ['wood-frame'] }, error: null }), ['wood-frame'], 'stored list is read');
   eq(validateSetting('multibuy_print_media', ['foamex']), null, 'valid setting');
   ok(validateSetting('multibuy_print_media', 'foamex') !== null, 'a string is not a list');
@@ -239,8 +240,37 @@ eq(orderMultibuyPence(null), 0, 'null');
   eq(msg(5, T2, Infinity, false), "Multi-buy: you're saving £15.", 'online note for 5 prints');
   eq(msg(0, T2, Infinity, false), null, 'no prints, no note');
   eq(msg(2, [], Infinity, false), null, 'tiers off, no note');
-  eq(msg(1, T2, Infinity, true), 'Add another print from the stall and save £5. Scan the sticker on the back of it.', 'a stall print keeps the stall wording');
+  eq(msg(1, T2, Infinity, true), 'Add another print and save £5. Scan the sticker on the back of it.', 'a stall print keeps the stall wording');
   eq(msg(2, T2, Infinity, true), "You're saving £5. Add a third print and save £15 in total. Scan the sticker on the back of it.", 'a stall print keeps the stall wording at 2');
 }
 
-console.log(`test-stall-multibuy: ${n} passed`);
+// ---- A failed read never turns the price check off, and never guesses towards a saving ----
+const readErrorChecks = async () => {
+  const T3 = parse(DEFAULT_MULTIBUY_PENCE);
+  const PM3 = DEFAULT_MULTIBUY_PRINT_MEDIA;
+  const rows: Record<string, any[]> = {
+    products: [{ id: 'p1', product_type: 'physical_print', medium_id: 'm1', requires_shipping: true }],
+    media: [{ id: 'm1', slug: 'foamex' }],
+  };
+  const mockDb = (errors: string[]) => ({
+    from: (table: string) => ({ select: (_c: string) => ({ in: async (_col: string, _v: string[]) => errors.includes(table) ? { data: null, error: new Error(table) } : { data: rows[table], error: null } }) }),
+  });
+  const lines = [{ productId: 'p1', quantity: 2 }];
+  const prices = new Map([['p1', 2500]]);
+  const run = (errors: string[]) => loadProductFacts(mockDb(errors), lines, prices, T3, PM3);
+  const goodRead = await run([]);
+  eq(goodRead, { needsShipping: true, onlinePrints: { count: 2, subtotalPence: 5000 } }, 'no errors: delivery needed, 2 online prints counted');
+  const noProducts = await run(['products']);
+  eq(noProducts, { needsShipping: false, onlinePrints: { count: 0, subtotalPence: 0 } }, 'products read error: no throw, delivery not insisted on, no online prints');
+  const noMedia = await run(['media']);
+  eq(noMedia, { needsShipping: true, onlinePrints: { count: 0, subtotalPence: 0 } }, 'media read error: no throw, online count 0, delivery still needed');
+  // With those counts the amount is still checked against catalogue prices (a result, not "unchecked")
+  const floorNoMedia = goodsFloorPence(5000, 0, save(noMedia.onlinePrints.count, noMedia.onlinePrints.subtotalPence, T3), noMedia.onlinePrints.subtotalPence);
+  eq(floorNoMedia, 5000, 'media error: floor has no saving');
+  eq(evalCheck({ amount: 4500, goodsFloor: floorNoMedia, shipping: 0, discountRate: 0, rewardsAllowed: 0 }).status, 'low', 'media error: a basket with the online saving is held as low (safe side)');
+  eq((await loadProductFacts(mockDb([]), lines, prices, [], PM3)).onlinePrints.count, 0, 'tiers off: nothing counted');
+};
+
+readErrorChecks().then(() => {
+  console.log(`test-stall-multibuy: ${n} passed`);
+}).catch(e => { console.error(e); process.exit(1); });

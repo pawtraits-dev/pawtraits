@@ -9,7 +9,6 @@ import { metaClientFromRequest } from '@/lib/tracking/meta-request';
 import { serviceClient } from '@/lib/qr/server';
 import { isStallProductId, stallSizeFromProductId } from '@/lib/cart/items';
 import { getStallOffer } from '@/lib/stall/offer';
-import { stallMultibuySaving } from '@/lib/stall/multibuy';
 import { getMultibuyPrintMedia, getStallMultibuyTiers } from '@/lib/app-settings';
 import { runPriceCheck, invalidCartLine } from '@/lib/checkout/price-check';
 import { framedLineProblem } from '@/lib/frames/server';
@@ -306,8 +305,10 @@ export async function POST(request: NextRequest) {
     });
     const enforcePriceCheck = process.env.PRICE_CHECK_MODE !== 'log';
     metadata.priceCheck = priceCheck.status;
-    // If the check could not run, fall back to the stall prints alone (as before online prints counted)
-    const stallMultibuy = priceCheck.status === 'unchecked' ? stallMultibuySaving(stallItems.length, stallTotal, multibuyTiers) : priceCheck.multibuy;
+    // If the check could not run, the payment is allowed as before: record what the browser says it took off, capped at the
+    // highest tier saving, so the order and email show the saving the customer actually got.
+    const topTierSaving = multibuyTiers.reduce((m, t) => Math.max(m, t.savingPence), 0);
+    const stallMultibuy = priceCheck.status === 'unchecked' ? topTierSaving : priceCheck.multibuy;
     // Record the multi-buy saving only as far as the browser took it off (an old page that did not apply it paid more): the server's figure, capped at the browser's
     const stallMultibuyRecorded = Math.min(stallMultibuy, Math.max(0, Math.round(Number(body.stallMultibuy) || 0)));
     if (stallMultibuyRecorded > 0) metadata.stallMultibuy = String(stallMultibuyRecorded);

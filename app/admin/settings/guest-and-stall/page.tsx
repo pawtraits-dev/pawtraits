@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Settings } from 'lucide-react';
 import { AdminSupabaseService } from '@/lib/admin-supabase';
 import type { AppSettingsMap } from '@/lib/product-types';
+import { DEFAULT_MULTIBUY_PRINT_MEDIA } from '@/lib/stall/multibuy';
 
 
 export default function GuestAndStallSettingsPage() {
@@ -86,7 +87,7 @@ export default function GuestAndStallSettingsPage() {
           </div>
           <div>
             <span className="font-medium">Multi-buy saving (prints, at the stall and online)</span>
-            <p className="text-xs text-gray-500">The total taken off when one shopper buys several prints in one basket. Stall prints and online prints (foamex, art paper, wood frame, acrylic block) count together. Mugs, phone cases and digital downloads do not. Set both to 0 to switch it off.</p>
+            <p className="text-xs text-gray-500">Stall prints count, and online prints too when ticked (foam prints, art paper, wood frames and acrylic blocks). Mugs, phone cases and downloads never count. Set both amounts to 0 to switch the saving off completely.</p>
             <div className="grid grid-cols-2 gap-3 mt-2">
               {([['2', '2 prints: save £'], ['3', '3 or more prints: save £']] as const).map(([k, label]) => (
                 <label key={k}>
@@ -97,6 +98,12 @@ export default function GuestAndStallSettingsPage() {
                 </label>
               ))}
             </div>
+            <label className="mt-3 flex items-center gap-2">
+              <input type="checkbox" checked={Array.isArray(draft.multibuy_print_media) && draft.multibuy_print_media.length > 0}
+                disabled={saving === 'multibuy_print_media'}
+                onChange={e => save('multibuy_print_media', e.target.checked ? DEFAULT_MULTIBUY_PRINT_MEDIA : [])} />
+              <span className="font-medium">Online prints count too</span>
+            </label>
             <Button className="mt-2" disabled={saving === 'stall_multibuy_pence'} onClick={() => {
               const v = draft.stall_multibuy_pence || {};
               const next = { '2': Number(v['2']) || 0, '3': Number(v['3']) || 0 };
