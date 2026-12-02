@@ -52,6 +52,11 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
     provider: 'anthropic', label: 'Claude Sonnet 4.5',
     input: 3, outputText: 15, cachedInput: 0.3, cacheWrite: 3.75,
   },
+  // Sonnet 4.5 was retired on 30 Nov 2026 (kept above for past usage rows); Sonnet 5.5 replaces it
+  'claude-sonnet-5-5': {
+    provider: 'anthropic', label: 'Claude Sonnet 5.5',
+    input: 2, outputText: 10, cachedInput: 0.1, cacheWrite: 2.5,
+  },
 };
 
 /** Matches dated/preview variants too ("gemini-3-pro-image-preview" → "gemini-3-pro-image") */
