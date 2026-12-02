@@ -71,6 +71,13 @@ export function useUserRouting() {
     setRefreshTrigger(prev => prev + 1);
   };
 
+  // Background re-check (window focus, tab shown, sign-in in another tab): no loading state, so pages that show a
+  // spinner while loading are not blanked and redrawn. On a phone, tapping a form field after a payment frame
+  // fires "focus", which used to blank the checkout mid-typing.
+  const quietRefresh = () => {
+    setRefreshTrigger(prev => prev + 1);
+  };
+
   useEffect(() => {
     loadUserProfile();
   }, [refreshTrigger]);
@@ -81,7 +88,7 @@ export function useUserRouting() {
       // When the window regains focus (user returns from sign-in), refresh auth
       if (!userProfile) {
         console.log('useUserRouting - Window focused, refreshing auth state...');
-        refreshAuth();
+        quietRefresh();
       }
     };
 
@@ -89,7 +96,7 @@ export function useUserRouting() {
       // When tab becomes visible again, refresh auth if needed
       if (!document.hidden && !userProfile) {
         console.log('useUserRouting - Tab visible, refreshing auth state...');
-        refreshAuth();
+        quietRefresh();
       }
     };
 
@@ -97,7 +104,7 @@ export function useUserRouting() {
       // Listen for auth-related storage changes
       if (e.key === 'supabase.auth.token' || e.key?.startsWith('sb-')) {
         console.log('useUserRouting - Auth storage changed, refreshing auth state...');
-        refreshAuth();
+        quietRefresh();
       }
     };
 
