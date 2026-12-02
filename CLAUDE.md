@@ -75,6 +75,7 @@ Rules for delegating:
 - Emails sent from a Vercel preview deployment must link back to that deployment (`lib/site-url.ts`):
   signed links are checked with the deployment's own secret.
 - Ignore the `pawtraits-u346` Vercel project when reading commit statuses and deployments.
+- Claude model IDs are retired on a date (Sonnet 4.5 on 30 Nov 2026 broke catalogue upload). Check the deprecations page before reusing a model ID.
 - `git diff main` on a branch that is behind `main` shows other people's merged work as deletions.
   Merge `main` in before reviewing.
 
