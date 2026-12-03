@@ -16,6 +16,7 @@ interface Info {
   position?: { x: number | null; y: number | null };
   source?: { width: number; height: number } | null;
   previewUrl?: string | null;
+  infoUrl?: string | null;
   framed?: boolean;
   versions?: number;
 }
@@ -46,12 +47,25 @@ export default function PrintCropPanel({ imageId }: { imageId: string }) {
   // No size from Cloudinary: read it from the preview picture instead
   const previewUrl = info?.previewUrl ?? null;
   const needsMeasure = !!info?.ready && !info.source && !!previewUrl;
+  const infoUrl = info?.infoUrl ?? null;
   useEffect(() => {
     if (!needsMeasure || !previewUrl) return;
-    const img = new window.Image();
-    img.onload = () => setMeasured({ width: img.naturalWidth, height: img.naturalHeight });
-    img.src = previewUrl;
-  }, [needsMeasure, previewUrl]);
+    let cancelled = false;
+    const fromPreview = () => {
+      const img = new window.Image();
+      img.onload = () => { if (!cancelled) setMeasured({ width: img.naturalWidth, height: img.naturalHeight }); };
+      img.src = previewUrl;
+    };
+    // The full-size picture's pixels (for the dpi), from Cloudinary's delivery info; the preview's shape if that fails
+    if (infoUrl) {
+      fetch(infoUrl).then(r => r.json()).then((j: any) => {
+        const w = Number(j?.input?.width), h = Number(j?.input?.height);
+        if (cancelled) return;
+        if (w > 0 && h > 0) setMeasured({ width: w, height: h }); else fromPreview();
+      }).catch(() => { if (!cancelled) fromPreview(); });
+    } else fromPreview();
+    return () => { cancelled = true; };
+  }, [needsMeasure, previewUrl, infoUrl]);
 
   const save = async () => {
     setBusy(true); setMsg(null);

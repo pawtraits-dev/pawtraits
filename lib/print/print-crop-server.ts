@@ -13,6 +13,7 @@ export const PRINT_CROP_MIGRATION = 'Run db/migrations/2026-12-03-print-crop-pos
 /** The column is not there yet: code '42703' or 'PGRST204', or the message mentions print_crop_ */
 export function isMissingCropColumn(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false;
+  if (error.code === '23514') return false; // a range check failing is not a missing column
   return error.code === '42703' || error.code === 'PGRST204' || /print_crop_/.test(error.message ?? '');
 }
 
@@ -26,7 +27,8 @@ export async function loadPrintCrops(supabase: SupabaseClient, ids: Array<string
       const part = distinct.slice(i, i + 200);
       const { data, error } = await supabase.from('image_catalog').select('id, print_crop_x, print_crop_y').in('id', part);
       if (error) {
-        console.warn(`print crop positions not read (${error.code ?? 'error'})`);
+        // Before the migration is run the column is missing on every read: no need to log that each time
+        if (!isMissingCropColumn(error)) console.warn(`print crop positions not read (${error.code ?? 'error'})`);
         return new Map();
       }
       for (const row of (data ?? []) as any[]) {
