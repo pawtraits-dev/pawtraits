@@ -43,6 +43,8 @@ const VARIANTS: Record<string, Variant> = {
   'empty-scene-pose': { label: 'Animal removed + blurred pose guide + pet cropped close', model: LIVE_MODEL, design: 'empty', prompt: 'empty-pose', photo: 'crop', guide: true },
   'empty-scene-pose-no-words': { label: 'Animal removed + blurred pose guide + pet cropped close, no written description', model: LIVE_MODEL, design: 'empty', prompt: 'empty-pose-no-words', photo: 'crop', guide: true },
 };
+/** "As live now" when customers get the likeness version: the design's original upload, the pet cropped close, the crop prompt with the written description */
+const LIVE_LIKENESS: Variant = { ...VARIANTS.live, design: 'original', prompt: 'crop', photo: 'crop' };
 const EXPERIMENT_KIND: Partial<Record<PromptKind, { kind: LikenessExperimentKind; words: boolean }>> = {
   crop: { kind: 'crop', words: true }, 'crop-no-words': { kind: 'crop', words: false },
   empty: { kind: 'empty-scene', words: true }, 'empty-no-words': { kind: 'empty-scene', words: false },
@@ -149,13 +151,16 @@ export async function POST(request: NextRequest) {
   if (!catalogImageId) return NextResponse.json({ error: 'Choose a design' }, { status: 400 });
   if (!keys.length) return NextResponse.json({ error: 'Choose at least one set-up' }, { status: 400 });
   if (keys.length * repeats > MAX_CALLS) return NextResponse.json({ error: `At most ${MAX_CALLS} paintings per test` }, { status: 400 });
+  // "As live now" is exactly what customers get: the setting decides (likeness: original upload + pet cropped close)
+  const promptVersion = await getSetting('painting_prompt_version').then(parsePaintingPromptVersion, () => 'likeness' as const);
+  const variantOf = (k: string): Variant => (k === 'live' && promptVersion === 'likeness' ? LIVE_LIKENESS : VARIANTS[k]);
   const cloudPrefix = `https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/image/upload/`;
   if (!(photo && typeof photo === 'object') && !petUrlIn.startsWith(cloudPrefix)) return NextResponse.json({ error: 'Add a pet photo or pick one from a recent customisation' }, { status: 400 });
 
   // The empty scene is made once per design and kept; it only counts as a call when it has to be made
-  const wantsEmpty = keys.some((k) => VARIANTS[k].design === 'empty');
-  const wantsGuide = keys.some((k) => VARIANTS[k].guide);
-  const wantsCrop = keys.some((k) => VARIANTS[k].photo === 'crop');
+  const wantsEmpty = keys.some((k) => variantOf(k).design === 'empty');
+  const wantsGuide = keys.some((k) => variantOf(k).guide);
+  const wantsCrop = keys.some((k) => variantOf(k).photo === 'crop');
   const cachedEmpty = wantsEmpty ? await cachedEmptyScene(catalogImageId) : null;
   if (wantsEmpty && !cachedEmpty && keys.length * repeats + 1 > MAX_CALLS) {
     return NextResponse.json({ error: `The animal has to be removed from this design first (one extra painting), so at most ${MAX_CALLS - 1} paintings this time` }, { status: 400 });
@@ -187,7 +192,7 @@ export async function POST(request: NextRequest) {
     // The original upload this design was made from (a breed version's variation_of); the design itself when it is the original.
     // Read on its own so a missing column never breaks the test.
     let originalId: string = d.id;
-    if (keys.some((k) => VARIANTS[k].design === 'original')) {
+    if (keys.some((k) => variantOf(k).design === 'original')) {
       const { data: v } = await supabase.from('image_catalog').select('variation_of').eq('id', d.id).maybeSingle();
       const ofId = (v as any)?.variation_of as string | undefined;
       if (ofId) {
@@ -200,7 +205,7 @@ export async function POST(request: NextRequest) {
       designUrls.original ??= designUrls.clean; // already the original
     }
     // The empty scene and the pose guide are made from the clean design
-    const needed = new Set<'live' | 'clean' | 'original'>(keys.map((k) => VARIANTS[k].design).filter((x): x is 'live' | 'clean' | 'original' => x !== 'empty'));
+    const needed = new Set<'live' | 'clean' | 'original'>(keys.map((k) => variantOf(k).design).filter((x): x is 'live' | 'clean' | 'original' => x !== 'empty'));
     if (wantsEmpty || wantsGuide) needed.add('clean');
     const neededList = Array.from(needed);
     const [petData, ...designData] = await Promise.all([fetchBase64(petUrl), ...neededList.map((k) => fetchBase64(designUrls[k]))]);
@@ -208,10 +213,8 @@ export async function POST(request: NextRequest) {
 
     const aspectRatio = one(d.formats)?.aspect_ratio ?? undefined;
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-    // "As live now" is exactly what customers get: the setting, and the description step for the likeness prompt.
-    // The new set-ups use the description (and its box for the close crop) whatever the setting says.
-    const promptVersion = await getSetting('painting_prompt_version').then(parsePaintingPromptVersion, () => 'likeness' as const);
-    const wantsExperiments = keys.some((k) => EXPERIMENT_KIND[VARIANTS[k].prompt]);
+    // The description step runs for the likeness prompt; the new set-ups use the description (and its box for the close crop) whatever the setting says.
+    const wantsExperiments = keys.some((k) => EXPERIMENT_KIND[variantOf(k).prompt]);
     // The description (once per test, reused by every run) and the empty scene (one call, only when not cached) run together
     const [likeness, emptyScene] = await Promise.all([
       promptVersion === 'likeness' || wantsExperiments
@@ -254,7 +257,7 @@ export async function POST(request: NextRequest) {
     const extras = (v: Variant) => (EXPERIMENT_KIND[v.prompt] ? { cropUrl, guideUrl: v.guide ? guideUrl : null, likeness } : {});
 
     const jobs = keys.flatMap((key) => Array.from({ length: repeats }, (_, r) => async () => {
-      const v = VARIANTS[key];
+      const v = variantOf(key);
       const started = Date.now();
       try {
         let pets: string[] = [petData], mimes: string[] | undefined;
@@ -265,7 +268,7 @@ export async function POST(request: NextRequest) {
           } else { pets = [cropB64]; mimes = [cropMime]; }
         }
         const req = {
-          ...paintingRequest({ prompt: prompts[v.prompt]!, catalogImageData: designB64[v.design], petImageData: pets, aspectRatio, imageSize: CUSTOMER_PREVIEW_SIZE, petMimeTypes: mimes, catalogMimeType: v.design === 'empty' ? sniffImageType(Buffer.from(designB64.empty, 'base64')) : undefined }),
+          ...paintingRequest({ prompt: (key === 'live' && !cropped ? prompts.live : prompts[v.prompt])!, catalogImageData: designB64[v.design], petImageData: pets, aspectRatio, imageSize: CUSTOMER_PREVIEW_SIZE, petMimeTypes: mimes, catalogMimeType: v.design === 'empty' ? sniffImageType(Buffer.from(designB64.empty, 'base64')) : undefined }),
           model: v.model,
         };
         const response = await generateWithUsage(ai, { feature: 'consistency-test', imageId: d.id, meta: { testId, variant: key, repeat: r + 1, petUrl, designUrl: designUrls[v.design], ...(v.design === 'original' ? { originalId } : {}), aspectRatio: aspectRatio ?? null, ...extras(v) } }, req);
@@ -293,7 +296,7 @@ export async function POST(request: NextRequest) {
       emptyScene: emptyScene ? { url: emptyScene.url, cached: emptyScene.cached } : null,
       designUrls,
       prompts,
-      variants: keys.map((key) => ({ key, ...VARIANTS[key] })),
+      variants: keys.map((key) => ({ key, ...variantOf(key) })),
       results,
     });
   } catch (e: any) {

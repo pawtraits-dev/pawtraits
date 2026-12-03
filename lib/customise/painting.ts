@@ -182,6 +182,14 @@ ${formatLine(p).replace('the reference', 'the first image')}
 Before you finish, check: would the owner say "that's my pet"? Check the face markings, coat colours and age against the photo. If not, fix the pet, not the background.`;
 }
 
+/**
+ * Live single-pet prompt when the pet photo is cropped close and the reference is the design's original upload
+ * (likeness version). Exactly the consistency test's "crop" prompt, with the written description.
+ */
+export function buildLikenessCropPrompt(p: LikenessPromptInput): string {
+  return buildLikenessExperimentPrompt('crop', { ...p, withDescription: true });
+}
+
 const promptBuilder = new VariationPromptBuilder();
 
 export function buildPaintingPrompt(p: PaintingPromptInput): string {

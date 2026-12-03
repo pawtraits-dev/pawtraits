@@ -15,6 +15,8 @@ const ok = (name: string, cond: unknown) => { n++; assert.ok(cond, name); };
   const { poseWordsOf, GENERIC_POSE_WORDS } = await import('../lib/customise/empty-scene');
   const { LIKENESS_QUESTION } = await import('../lib/customise/describe-pet');
   const { buildPaintingPrompt, buildLikenessPrompt, parsePaintingPromptVersion, sameBreedName, IGNORE_ORIGINAL_ANIMAL } = await import('../lib/customise/painting');
+  const { pickReference } = await import('../lib/customise/original-reference');
+  const { buildLikenessCropPrompt } = await import('../lib/customise/painting');
   const { SETTING_DEFAULTS, validateSetting } = await import('../lib/app-settings');
   const { kitLettering } = await import('../lib/collections/sports-teams');
 
@@ -133,6 +135,19 @@ const ok = (name: string, cond: unknown) => { n++; assert.ok(cond, name); };
   ok('multi: absent with classic', !mClassic.includes('LIKENESS COMES FIRST') && !mClassic.includes('Ignore anything in this list'));
   ok('multi: likeness section is near the top', mLike.indexOf('LIKENESS COMES FIRST') < mLike.indexOf('WHO GOES WHERE'));
   ok('multi: classic equals likeness minus the additions', mLike.length > mClassic.length);
+
+  // reference choice
+  const refA = pickReference({ designId: 'd1', variationOf: 'o1', originalPublicId: 'pawtraits/o1' });
+  ok('reference: the original when there is one with a picture', refA.id === 'o1' && refA.original && refA.publicId === 'pawtraits/o1');
+  const refB = pickReference({ designId: 'd1', variationOf: null, originalPublicId: null });
+  ok('reference: no variation_of means the design', refB.id === 'd1' && !refB.original && refB.publicId === null && pickReference({ designId: 'd1' }).id === 'd1');
+  const refC = pickReference({ designId: 'd1', variationOf: 'o1', originalPublicId: null });
+  ok('reference: an original row without a picture falls back to the design', refC.id === 'd1' && !refC.original && pickReference({ designId: 'd1', variationOf: 'o1', originalPublicId: '' }).id === 'd1');
+
+  // live single-pet crop prompt
+  const liveIn = { variationPromptTemplate: tmpl, aspectRatio: '2:3', designBreedName: 'Springer Spaniel', customerBreedName: 'Springer Spaniel', likeness };
+  ok('live crop prompt equals the consistency test crop prompt with the description', buildLikenessCropPrompt(liveIn) === buildLikenessExperimentPrompt('crop', { ...liveIn, withDescription: true }) && buildLikenessCropPrompt(liveIn).includes('What this pet looks like') && buildLikenessCropPrompt(liveIn).includes('cropped close to the pet'));
+  ok('classic still byte-identical with a likeness and a pet count of one', buildPaintingPrompt({ ...input, promptVersion: 'classic', likeness }) === direct);
 
   console.log(`pet-likeness: ${n} passed`);
 })().catch((e) => { console.error(e); process.exit(1); });
