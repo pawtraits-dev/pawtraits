@@ -23,7 +23,7 @@ const FOLDER = 'pawtraits/consistency-tests';
 const LIVE_MODEL = 'gemini-nano-banana-2.1';
 const OLD_MODEL = 'gemini-3-pro-image';
 
-type DesignImage = 'live' | 'clean' | 'empty';
+type DesignImage = 'live' | 'clean' | 'empty' | 'original';
 type PromptKind = 'live' | 'focused' | 'classic' | 'crop' | 'crop-no-words' | 'empty' | 'empty-no-words' | 'empty-pose' | 'empty-pose-no-words';
 /** photo: what the pet image is ('crop' = cropped close to the pet); guide: a blurred pose guide goes between the design and the photo */
 type Variant = { label: string; model: string; design: DesignImage; prompt: PromptKind; photo?: 'full' | 'crop'; guide?: boolean };
@@ -36,6 +36,8 @@ const VARIANTS: Record<string, Variant> = {
   'old-clean-focused': { label: 'Old model + clean design + focused prompt', model: OLD_MODEL, design: 'clean', prompt: 'focused' },
   'likeness-crop': { label: 'Likeness + pet photo cropped close', model: LIVE_MODEL, design: 'live', prompt: 'crop', photo: 'crop' },
   'crop-no-words': { label: 'Pet cropped close, no written description', model: LIVE_MODEL, design: 'live', prompt: 'crop-no-words', photo: 'crop' },
+  'original-crop': { label: 'Original upload of this design + pet cropped close', model: LIVE_MODEL, design: 'original', prompt: 'crop', photo: 'crop' },
+  'original-crop-no-words': { label: 'Original upload + pet cropped close, no written description', model: LIVE_MODEL, design: 'original', prompt: 'crop-no-words', photo: 'crop' },
   'empty-scene': { label: 'Animal removed from design + pet cropped close', model: LIVE_MODEL, design: 'empty', prompt: 'empty', photo: 'crop' },
   'empty-scene-no-words': { label: 'Animal removed + pet cropped close, no written description', model: LIVE_MODEL, design: 'empty', prompt: 'empty-no-words', photo: 'crop' },
   'empty-scene-pose': { label: 'Animal removed + blurred pose guide + pet cropped close', model: LIVE_MODEL, design: 'empty', prompt: 'empty-pose', photo: 'crop', guide: true },
@@ -182,8 +184,23 @@ export async function POST(request: NextRequest) {
       // The design's original, no watermark, 1024 px wide
       clean: cloudinary.url(d.cloudinary_public_id, { width: 1024, crop: 'limit', format: 'jpg', quality: 90, secure: true }),
     };
+    // The original upload this design was made from (a breed version's variation_of); the design itself when it is the original.
+    // Read on its own so a missing column never breaks the test.
+    let originalId: string = d.id;
+    if (keys.some((k) => VARIANTS[k].design === 'original')) {
+      const { data: v } = await supabase.from('image_catalog').select('variation_of').eq('id', d.id).maybeSingle();
+      const ofId = (v as any)?.variation_of as string | undefined;
+      if (ofId) {
+        const { data: orig } = await supabase.from('image_catalog').select('id, cloudinary_public_id').eq('id', ofId).maybeSingle();
+        if ((orig as any)?.cloudinary_public_id) {
+          originalId = (orig as any).id;
+          designUrls.original = cloudinary.url((orig as any).cloudinary_public_id, { width: 1024, crop: 'limit', format: 'jpg', quality: 90, secure: true });
+        }
+      }
+      designUrls.original ??= designUrls.clean; // already the original
+    }
     // The empty scene and the pose guide are made from the clean design
-    const needed = new Set<'live' | 'clean'>(keys.map((k) => VARIANTS[k].design).filter((x): x is 'live' | 'clean' => x !== 'empty'));
+    const needed = new Set<'live' | 'clean' | 'original'>(keys.map((k) => VARIANTS[k].design).filter((x): x is 'live' | 'clean' | 'original' => x !== 'empty'));
     if (wantsEmpty || wantsGuide) needed.add('clean');
     const neededList = Array.from(needed);
     const [petData, ...designData] = await Promise.all([fetchBase64(petUrl), ...neededList.map((k) => fetchBase64(designUrls[k]))]);
@@ -251,7 +268,7 @@ export async function POST(request: NextRequest) {
           ...paintingRequest({ prompt: prompts[v.prompt]!, catalogImageData: designB64[v.design], petImageData: pets, aspectRatio, imageSize: CUSTOMER_PREVIEW_SIZE, petMimeTypes: mimes, catalogMimeType: v.design === 'empty' ? sniffImageType(Buffer.from(designB64.empty, 'base64')) : undefined }),
           model: v.model,
         };
-        const response = await generateWithUsage(ai, { feature: 'consistency-test', imageId: d.id, meta: { testId, variant: key, repeat: r + 1, petUrl, designUrl: designUrls[v.design], aspectRatio: aspectRatio ?? null, ...extras(v) } }, req);
+        const response = await generateWithUsage(ai, { feature: 'consistency-test', imageId: d.id, meta: { testId, variant: key, repeat: r + 1, petUrl, designUrl: designUrls[v.design], ...(v.design === 'original' ? { originalId } : {}), aspectRatio: aspectRatio ?? null, ...extras(v) } }, req);
         const seconds = Math.round((Date.now() - started) / 100) / 10;
         const base64 = imageFrom(response);
         if (!base64) throw new Error(`No image (${(response as any)?.candidates?.[0]?.finishReason || 'no reason given'})`);

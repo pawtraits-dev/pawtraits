@@ -5,7 +5,7 @@ import { ScanSearch, Upload, Wand2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ReferencePicker, type Ref } from '@/components/admin/VariationRunDialog';
 
-type Variant = { key: string; label: string; model: string; design: 'live' | 'clean' | 'empty'; prompt: string; photo?: 'full' | 'crop'; guide?: boolean };
+type Variant = { key: string; label: string; model: string; design: 'live' | 'clean' | 'empty' | 'original'; prompt: string; photo?: 'full' | 'crop'; guide?: boolean };
 type Result = { variant: string; repeat: number; ok: boolean; seconds: number; url?: string; thinking?: number; input?: number; costUsd?: number | null; error?: string };
 type Test = {
   testId: string; at: string; size: string; petUrl: string | null;
@@ -15,7 +15,7 @@ type Test = {
 };
 type Recent = { id: string; created_at: string; pet_image_url: string; design: { public_url: string } | null };
 
-const DEFAULT_VARIANTS = ['live', 'likeness-crop', 'crop-no-words', 'empty-scene'];
+const DEFAULT_VARIANTS = ['live', 'likeness-crop', 'original-crop', 'original-crop-no-words'];
 const DESIGN_NOTE: Record<string, string> = { live: 'design as live', clean: 'clean 1024px design', empty: 'design with the animal removed' };
 const PROMPT_LABEL: Record<string, string> = {
   live: 'Live prompt', classic: 'Classic prompt', focused: 'Focused prompt', crop: 'Likeness + crop prompt', 'crop-no-words': 'Crop, no description prompt',
