@@ -18,6 +18,7 @@
  * page does when the frame is left on) and 2 standard best sellers. The framed card is the only framed design an offer may contain.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { readStoredLikeness } from '@/lib/customise/describe-pet';
 import { designOptions, generateCustomImage, lookupDesign, prepareDesign } from '@/lib/customise/generate-job';
 import { cleanPetName } from '@/lib/picture-words';
 import { FRAME_MAX } from '@/lib/frames/frame';
@@ -125,6 +126,7 @@ async function paintOne(supabase: SupabaseClient, offer: OfferRow, source: Offer
         catalogBreedName: ci.breeds?.name || 'Pet',
         aspectRatio: ci.formats?.aspect_ratio,
         ...(source.fromPet ? { customerPetBreedName: source.breed_name ?? undefined, aiAnalysisData: source.ai_analysis_data } : {}),
+        likeness: readStoredLikeness(source.metadata),
         kit: o.kit, slogan: o.slogan, words: o.words, caption: o.caption, frame: o.frame,
         catalogImageId: designId,
         metaClient: null,                            // never a Meta event

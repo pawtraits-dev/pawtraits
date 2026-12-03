@@ -42,6 +42,7 @@ export function mugPaintingRequest(opts: { entry: MugCatalogEntry; template?: st
     themeName: opts.entry.name,
     styleName: 'the reference image’s own style',
     breedName: opts.entry.type === 'breed' ? opts.entry.name : 'pet',
+    promptVersion: 'classic', // mugs keep the standard prompt (the likeness prompt is for customer paintings)
   }) + `\n\nMUG COLOUR: recolour the decorative highlight elements only (crown, collar, hat, ribbons, scarves, props) to #${opts.colourHex.replace('#', '')}. Do not add any text.`;
   const request = paintingRequest({
     prompt,

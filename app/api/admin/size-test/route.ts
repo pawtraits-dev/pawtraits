@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { v2 as cloudinary } from 'cloudinary';
 import { requireAdmin, serviceClient } from '@/lib/qr/server';
-import { buildPaintingPrompt, paintingRequest, imageFrom, CUSTOMER_PREVIEW_SIZE } from '@/lib/customise/painting';
+import { getSetting } from '@/lib/app-settings';
+import { describePetForPainting } from '@/lib/customise/describe-pet';
+import { parsePaintingPromptVersion, buildPaintingPrompt, buildLikenessCropPrompt, paintingRequest, imageFrom, sniffImageType, CUSTOMER_PREVIEW_SIZE } from '@/lib/customise/painting';
+import { cropPetPhoto } from '@/lib/customise/pet-crop';
+import { originalReferenceFor } from '@/lib/customise/original-reference';
 import { renderPrintMaster } from '@/lib/print/print-master';
 import { generateWithUsage, geminiTokens } from '@/lib/ai/usage';
 import { costOf } from '@/lib/ai/prices';
@@ -87,7 +91,29 @@ export async function POST(request: NextRequest) {
     }
     const sizeInstruction = petUrls.length > 1 ? buildSizeInstruction(petUrls.map(() => ({ name: 'Pet', animalType: 'dog' as const }))) : undefined;
     const aspectRatio = d.formats?.aspect_ratio ?? undefined;
-    const prompt = buildPaintingPrompt({
+    // Exactly what customers get: the setting, and for one pet the description step
+    const promptVersion = await getSetting('painting_prompt_version').then(parsePaintingPromptVersion, () => 'likeness' as const);
+    const likeness = promptVersion === 'likeness' && petUrls.length === 1
+      ? await describePetForPainting({ data: petImageData[0], mimeType: sniffImageType(Buffer.from(petImageData[0], 'base64')) })
+      : null;
+    // One pet, likeness version: what customers get now: the design's original upload as the reference and the pet cropped close.
+    // Every step falls back to the plain inputs.
+    let referenceData = catalogImageData, referenceMime: string | undefined, petData = petImageData, petMimes: string[] | undefined, cropped = false;
+    if (promptVersion === 'likeness' && petUrls.length === 1) {
+      try {
+        const ref = await originalReferenceFor(supabase, d.id);
+        if (ref) { referenceData = await fetchBase64(ref.url); referenceMime = 'image/jpeg'; }
+      } catch { /* keep the catalogue picture */ }
+      if (likeness?.box) {
+        const c = await cropPetPhoto(petImageData[0], likeness.box);
+        if (c !== petImageData[0]) { petData = [c]; petMimes = ['image/jpeg']; cropped = true; }
+      }
+    }
+    const prompt = cropped ? buildLikenessCropPrompt({
+      variationPromptTemplate: d.generation_parameters?.variation_prompt_template, aspectRatio, sizeInstruction,
+      customerBreedName: undefined, designBreedName: d.breeds?.name, likeness,
+    }) : buildPaintingPrompt({
+      promptVersion, likeness, customerBreedName: undefined, designBreedName: d.breeds?.name,
       variationPromptTemplate: d.generation_parameters?.variation_prompt_template,
       aspectRatio, sizeInstruction, slotPlan,
       petCount: petUrls.length,
@@ -117,7 +143,7 @@ export async function POST(request: NextRequest) {
 
     const generate = (size: string) => run(`${size} preview`, size, async () => {
       const response = await generateWithUsage(ai, { feature: 'size-test', imageId: d.id, meta: { testId, size } },
-        paintingRequest({ prompt, catalogImageData, petImageData, aspectRatio, imageSize: size }));
+        paintingRequest({ prompt, catalogImageData: referenceData, petImageData: petData, aspectRatio, imageSize: size, ...(referenceMime ? { catalogMimeType: referenceMime } : {}), ...(petMimes ? { petMimeTypes: petMimes } : {}) }));
       const base64 = imageFrom(response);
       if (!base64) throw new Error(`No image (${(response as any)?.candidates?.[0]?.finishReason || 'no reason given'})`);
       return { base64, response };

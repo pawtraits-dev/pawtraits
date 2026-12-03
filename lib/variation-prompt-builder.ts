@@ -197,6 +197,7 @@ export interface MultiSubjectPromptOptions {
   aspectRatio?: string;
   sizeInstruction?: string;
   slots: SlotReplacement[];    // in the same order as the pet photos sent after the reference image
+  likenessFirst?: boolean;     // add the likeness section (each pet's own look comes from its own photo)
   metadata?: { themeName?: string; styleName?: string; formatName?: string };
 }
 
@@ -206,7 +207,7 @@ export interface MultiSubjectPromptOptions {
  * or dropped. Image 1 is always the reference portrait; images 2… are the pet photos in slot order.
  */
 export function buildMultiSubjectReplacementPrompt(options: MultiSubjectPromptOptions): string {
-  const { compositionTemplate, aspectRatio, sizeInstruction, slots, metadata } = options;
+  const { compositionTemplate, aspectRatio, sizeInstruction, slots, metadata, likenessFirst } = options;
   const n = slots.length;
   const preservation = compositionTemplate || `- The EXACT background, composition, framing and camera angle
 - The EXACT lighting, shadows and highlights
@@ -237,7 +238,12 @@ You are given ${n + 1} images:
 ${slots.map((s, i) => `${i + 2}. IMAGE ${i + 2}: a photo of the new pet for the ${place(s.label)}. Use it ONLY for that pet's appearance.`).join('\n')}
 
 YOUR TASK: replace each of the ${n} pets in the reference with the pet from its own photo, and change nothing else.
-
+${likenessFirst ? `
+LIKENESS COMES FIRST:
+- Each owner must recognise their own pet instantly. That matters more than anything else.
+- Each pet's colours, markings, face pattern (blaze, mask, muzzle colour), eye colour, ear shape, coat length, age and build come from ITS OWN photo, never from the animal it replaces. A puppy stays a puppy.
+- The animals in the reference are different individuals, even if they are the same breed as the new pets. Do not keep their colours, markings or age.
+` : ''}
 WHO GOES WHERE (follow exactly):
 ${mapping}
 
@@ -249,7 +255,7 @@ RULES FOR SEVERAL PETS:
 - Ignore everything in the pet photos except the pets themselves (backgrounds, people, other animals, framing, lighting).
 ${sizeInstruction ? `\n${sizeInstruction}\n` : ''}
 PRESERVATION REQUIREMENTS (MUST REMAIN IDENTICAL):
-${preservation}
+${likenessFirst ? 'Ignore anything in this list that describes the original animals\u2019 colours, markings, breed or age: those come from the customers\u2019 own pets.\n' : ''}${preservation}
 
 POSE (for every pet):
 - Each new pet takes the EXACT pose of the pet it replaces in the reference: sitting or lying the same way, the same head tilt, ear position, paw and leg placement and body angle.
