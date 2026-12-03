@@ -2,17 +2,18 @@
  * Print geometry — how one reference image becomes every print size.
  *
  * House rule (2026-09-30):
- *  - Reference images are generated in exactly one of four aspect ratios:
- *      1:1 (square) · 2:3 (portrait) · 3:2 (landscape) · 2:1 (wide, mugs)
- *  - A 2:3 / 3:2 reference prints M (200×300) edge to edge; S (150×200) and L (300×400) are
- *    3:4 / 4:3 and are centre-cropped from it — about 11% off the long edge, 5.5% each end.
+ *  - Reference images are generated in exactly one of six aspect ratios:
+ *      1:1 (square) · 2:3 (portrait) · 3:2 (landscape) · 3:4 (portrait) · 4:3 (landscape) · 2:1 (wide, mugs)
+ *  - A 2:3 / 3:2 picture prints M (and XL) edge to edge; S and L are 3:4 crops (about 11% off the long edge).
+ *    A 3:4 / 4:3 picture prints S and L edge to edge; M and XL are 2:3 crops (about 11% off the sides of a
+ *    portrait, top and bottom of a landscape).
  *  - The print is always in the reference image's orientation; product dimensions only give
  *    the shape, so it doesn't matter whether a product row stores 20×30 or 30×20.
  *
  * Pure functions only — safe to import from client components.
  */
 
-export const ALLOWED_ASPECT_RATIOS = ['1:1', '2:3', '3:2', '2:1'] as const;
+export const ALLOWED_ASPECT_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '2:1'] as const;
 export type AllowedAspectRatio = (typeof ALLOWED_ASPECT_RATIOS)[number];
 
 /** Default print resolution and the bleed added to self-print files (pre-cut blanks). */

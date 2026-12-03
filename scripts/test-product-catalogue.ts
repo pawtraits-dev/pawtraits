@@ -20,6 +20,11 @@ const formats = [
     assert.equal(sf.familyForRatio('2:3'), 'rect_2x3'); assert.equal(sf.familyForRatio('3:2'), 'rect_2x3');
     assert.equal(sf.familyForRatio('1:1'), 'square'); assert.equal(sf.familyForRatio('2:1'), 'wide'); assert.equal(sf.familyForRatio('9:16'), null);
   });
+  await t('3:4 and 4:3 join the 2:3 family', () => {
+    assert.equal(sf.familyForRatio('3:4'), 'rect_2x3'); assert.equal(sf.familyForRatio('4:3'), 'rect_2x3');
+    const ids = sf.formatIdsForProduct({ shape_family: 'rect_2x3' }, [...formats, { id: 'p34', aspect_ratio: '3:4' }]);
+    assert.ok(ids.includes('p34'));
+  });
   await t('a 2:3-family print is offered on portrait and landscape designs only', () => {
     const ids = sf.formatIdsForProduct({ shape_family: 'rect_2x3' }, formats);
     assert.deepEqual(ids, ['portrait', 'landscape']);

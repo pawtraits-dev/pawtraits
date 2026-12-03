@@ -15,14 +15,18 @@ const landscape = { width: 2496, height: 1664 };  // 3:2
 const S = [15, 20], M = [20, 30], L = [30, 40];
 
 console.log('allowed shapes');
-t('only 1:1, 2:3, 3:2, 2:1', () => {
-  for (const r of ['1:1', '2:3', '3:2', '2:1']) assert.ok(g.isAllowedAspectRatio(r));
-  for (const r of ['4:5', '3:4', '16:9', '', null]) assert.ok(!g.isAllowedAspectRatio(r));
+t('only 1:1, 2:3, 3:2, 3:4, 4:3, 2:1', () => {
+  for (const r of ['1:1', '2:3', '3:2', '3:4', '4:3', '2:1', '3/4']) assert.ok(g.isAllowedAspectRatio(r));
+  for (const r of ['4:5', '16:9', '', null]) assert.ok(!g.isAllowedAspectRatio(r));
 });
 t('nearest allowed ratio', () => {
   assert.deepEqual(g.nearestAllowedRatio(1000, 1500).ratio, '2:3');
   assert.equal(g.nearestAllowedRatio(2100, 900).ratio, '2:1'); // Gemini 21:9 mug art
   assert.ok(g.nearestAllowedRatio(1024, 1024).offBy < 0.001);
+  const p = g.nearestAllowedRatio(1536, 2048); assert.equal(p.ratio, '3:4'); assert.ok(p.offBy < 0.001);
+  assert.equal(g.nearestAllowedRatio(2048, 1536).ratio, '4:3');
+  const off = g.nearestAllowedRatio(1600, 2000); assert.equal(off.ratio, '3:4');
+  assert.ok(off.offBy > 0.06 && off.offBy < 0.07, 'still above the 0.03 upload tolerance');
 });
 t('CSS aspect ratio', () => { assert.equal(g.cssAspectRatio('2:3'), '2 / 3'); assert.equal(g.cssAspectRatio(undefined), '1 / 1'); });
 
@@ -67,6 +71,22 @@ t('prints turn landscape; S/L trimmed at the sides', () => {
   assert.equal(s.crop.trims, 'left_right'); near(s.crop.kept, 8 / 9);
 });
 
+console.log('portrait 3:4 reference');
+t('S and L print whole, M and XL trimmed at the sides', () => {
+  const ref = { width: 1536, height: 2048 };
+  for (const sz of [S, L]) { const p = g.planPrint(ref, sz[0], sz[1]); assert.equal(p.crop.trims, 'none'); assert.equal(p.crop.kept, 1); }
+  for (const sz of [M, [40, 60]]) {
+    const p = g.planPrint(ref, sz[0], sz[1]);
+    assert.equal(p.crop.trims, 'left_right'); assert.equal(p.crop.width, 1365); assert.equal(p.crop.x, 86); near(p.crop.kept, 0.8887);
+  }
+});
+t('4:3 landscape: M trimmed top and bottom, S whole', () => {
+  const ref = { width: 2048, height: 1536 };
+  const m = g.planPrint(ref, M[0], M[1]);
+  assert.deepEqual([m.size.widthMm, m.size.heightMm], [300, 200]); assert.equal(m.crop.trims, 'top_bottom');
+  assert.equal(g.planPrint(ref, S[0], S[1]).crop.trims, 'none');
+});
+
 console.log('mismatches');
 t('square image on a rectangular product is flagged', () => {
   assert.match(g.planPrint({ width: 2048, height: 2048 }, S[0], S[1]).mismatch, /Square image/);
@@ -91,6 +111,8 @@ t('2:1 is generated as 21:9, others pass through', () => {
   assert.deepEqual(geminiImageConfig('3:2'), { imageConfig: { imageSize: '2K', aspectRatio: '3:2' } });
   assert.deepEqual(geminiImageConfig(undefined), { imageConfig: { imageSize: '2K' } });
   assert.deepEqual(geminiImageConfig('2:3', '4K'), { imageConfig: { imageSize: '4K', aspectRatio: '2:3' } });
+  assert.equal(toGeminiAspectRatio('3:4'), '3:4'); assert.equal(toGeminiAspectRatio('4:3'), '4:3');
+  assert.deepEqual(geminiImageConfig('3:4', '4K'), { imageConfig: { imageSize: '4K', aspectRatio: '3:4' } });
 });
 t('reads the reference image shape from its bytes', () => {
   const { imageDimensions, ratioOfImage } = require('../lib/gemini-models');
@@ -103,6 +125,11 @@ t('reads the reference image shape from its bytes', () => {
   assert.deepEqual(imageDimensions(new Uint8Array(jpg)), { width: 1200, height: 800 });
   assert.equal(ratioOfImage(new Uint8Array(jpg)), '3:2');
   assert.equal(ratioOfImage('not-an-image'), undefined);
+  const png34 = Buffer.alloc(33); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png34, 0);
+  png34.writeUInt32BE(1200, 16); png34.writeUInt32BE(1600, 20);
+  assert.equal(ratioOfImage(png34.toString('base64')), '3:4');
+  png34.writeUInt32BE(1600, 16); png34.writeUInt32BE(1200, 20);
+  assert.equal(ratioOfImage(png34.toString('base64')), '4:3');
 });
 
 console.log('AI upscale (Cloudinary e_upscale)');

@@ -2,7 +2,7 @@
  * Which products can go on which designs (client-safe).
  *
  * A product belongs to a shape family rather than to one format:
- *   rect_2x3 → portrait 2:3 and landscape 3:2 designs (printed turned to match the design)
+ *   rect_2x3 → portrait 2:3 / 3:4 and landscape 3:2 / 4:3 designs (printed turned to match the design)
  *   square   → 1:1 designs
  *   wide     → 2:1 designs (mugs)
  *   any      → every design (digital downloads)
@@ -13,7 +13,7 @@
 export type ShapeFamily = 'rect_2x3' | 'square' | 'wide' | 'any' | 'phone';
 
 export const SHAPE_FAMILIES: Array<{ id: ShapeFamily; label: string; ratios: string[]; hint: string }> = [
-  { id: 'rect_2x3', label: 'Portrait & landscape', ratios: ['2:3', '3:2'], hint: 'Offered on 2:3 portrait and 3:2 landscape designs. Enter the portrait size; landscape designs print turned.' },
+  { id: 'rect_2x3', label: 'Portrait & landscape', ratios: ['2:3', '3:2', '3:4', '4:3'], hint: 'Offered on portrait and landscape designs (2:3, 3:2, 3:4 and 4:3). Enter the portrait size; landscape designs print turned.' },
   { id: 'square', label: 'Square', ratios: ['1:1'], hint: 'Offered on 1:1 designs.' },
   { id: 'wide', label: 'Wide (mugs)', ratios: ['2:1'], hint: 'Offered on 2:1 designs.' },
   { id: 'any', label: 'All designs', ratios: [], hint: 'Offered on every design — for digital downloads.' },
