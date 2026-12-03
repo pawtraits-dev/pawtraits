@@ -24,7 +24,9 @@ import type { Caption } from '@/lib/captions/caption';
 import { bakeFrame, designCard } from '@/lib/frames/server';
 import { frameTitle, DEFAULT_FRAME_STYLE, type FrameCard } from '@/lib/frames/frame';
 import { generateWithUsage, type AiFeature } from '@/lib/ai/usage';
-import { buildPaintingPrompt, paintingRequest, imageFrom, sniffImageType } from '@/lib/customise/painting';
+import { buildPaintingPrompt, paintingRequest, imageFrom, sniffImageType, parsePaintingPromptVersion, type PaintingPromptVersion } from '@/lib/customise/painting';
+import { describePetForPainting, readStoredLikeness, type PetLikeness } from '@/lib/customise/describe-pet';
+import { getSetting } from '@/lib/app-settings';
 import { sendMetaEvent } from '@/lib/tracking/meta-capi';
 import type { MetaClient } from '@/lib/tracking/meta-request';
 
@@ -119,6 +121,7 @@ export interface GenerateJob {
   aspectRatio?: string;
   customerPetBreedName?: string;
   aiAnalysisData?: any;
+  likeness?: PetLikeness | null;       // the pet already described (Offers: from the kept photo's customisation); else read from the saved pet or made now
   sizeInstruction?: string;
   slotPlan?: SlotReplacement[];        // several pets: which photo replaces which pet (multi-pet plan phase 2)
   kit?: { name: string; number: number | null } | null;  // personalised football kit: the customer's name and number
@@ -131,6 +134,17 @@ export interface GenerateJob {
   usageFeature?: AiFeature;            // what the Gemini call is recorded as on Admin > AI costs (default 'customer-painting'; offers: 'offer-preview')
   requestStarted: number;
   timings: Timings;
+}
+
+/** Merge the likeness into customer_custom_images.metadata.likeness, keeping every other key. Never throws. */
+async function storeLikeness(supabase: SupabaseClient, customImageId: string, likeness: PetLikeness): Promise<void> {
+  try {
+    const { data } = await supabase.from('customer_custom_images').select('metadata').eq('id', customImageId).maybeSingle();
+    const meta: any = (data as any)?.metadata ?? {};
+    await supabase.from('customer_custom_images').update({ metadata: { ...meta, likeness } }).eq('id', customImageId);
+  } catch (e) {
+    console.warn('storing the pet likeness failed', customImageId, e instanceof Error ? e.message : 'error');
+  }
 }
 
 // Background generation: runs after the response has been sent
@@ -146,17 +160,37 @@ export async function generateCustomImage(job: GenerateJob): Promise<void> {
     let t = Date.now();
     // The design (usually cached) and the pets, in parallel. New photos go to Gemini exactly as
     // before: Cloudinary's 1024px, auto-rotated copy (the upload started as the request arrived)
-    const [design, pets] = await Promise.all([
-      job.designRef,
-      Promise.all(petImageUrls.map(async (url, i) => {
-        const upload = job.petUploads[i];
-        if (!upload) return fetchImage(url);
-        const stored = await upload.stored;
-        if (!stored?.secure_url) throw new Error('Pet photo upload failed');
-        return fetchImage(stored.secure_url);
-      })),
-    ]);
+    const petFetches = petImageUrls.map(async (url, i) => {
+      const upload = job.petUploads[i];
+      if (!upload) return fetchImage(url);
+      const stored = await upload.stored;
+      if (!stored?.secure_url) throw new Error('Pet photo upload failed');
+      return fetchImage(stored.secure_url);
+    });
+    petFetches.forEach((f) => f.catch(() => {})); // failures are handled where they are awaited below
+
+    // How Pawcasso paints (setting; a read error or a bad value means 'likeness')
+    const promptVersion: PaintingPromptVersion = await getSetting('painting_prompt_version').then(parsePaintingPromptVersion, () => 'likeness' as const);
+
+    // One pet, likeness first: describe the customer's pet in words as soon as its photo is here,
+    // while the design and anything else still load. Never throws; null = paint without a description.
+    const likenessPromise: Promise<PetLikeness | null> = promptVersion === 'likeness' && petImageUrls.length === 1
+      ? (async () => {
+          const stored = job.likeness ?? readStoredLikeness(job.aiAnalysisData);
+          if (stored) return stored;
+          const photo = await petFetches[0];
+          const made = await describePetForPainting(photo, { customerImageId: customImageId });
+          return made;
+        })().catch(() => null)
+      : Promise.resolve(null);
+
+    const [design, pets] = await Promise.all([job.designRef, Promise.all(petFetches)]);
     timings.inputs = since(t);
+    t = Date.now();
+    const likeness = await likenessPromise;
+    timings.likeness = since(t); // only the wait beyond the inputs
+    // Keep it on the customisation (admin can see it; later renders can reuse it). Runs alongside Gemini; never throws.
+    const likenessSaved = likeness ? storeLikeness(supabase, customImageId, likeness) : Promise.resolve();
 
     const ai = job.aiAnalysisData;
     const petCharacteristics = ai ? {
@@ -177,6 +211,8 @@ export async function generateCustomImage(job: GenerateJob): Promise<void> {
       styleName: job.styleName,
       breedName: job.customerPetBreedName || job.catalogBreedName,
       petCharacteristics, // AI-detected pose, gaze, expression
+      promptVersion, likeness,
+      customerBreedName: job.customerPetBreedName, designBreedName: job.catalogBreedName,
     }) + (job.kit ? `\n\n${kitLettering(job.kit.name, job.kit.number, { keepRest: false })}` : '');
 
     // Prompt, the design, then every pet photo; size from CUSTOMER_PREVIEW_SIZE (lib/customise/painting.ts)
@@ -190,6 +226,7 @@ export async function generateCustomImage(job: GenerateJob): Promise<void> {
     t = Date.now();
     const response = await generateWithUsage(geminiService.ai, { feature: job.usageFeature ?? 'customer-painting', customerImageId: customImageId }, request);
     timings.gemini = since(t);
+    await likenessSaved;
 
     let generatedImageBase64 = imageFrom(response);
     if (!generatedImageBase64) throw new Error('No image data in Gemini response');

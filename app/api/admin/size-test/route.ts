@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { v2 as cloudinary } from 'cloudinary';
 import { requireAdmin, serviceClient } from '@/lib/qr/server';
-import { buildPaintingPrompt, paintingRequest, imageFrom, CUSTOMER_PREVIEW_SIZE } from '@/lib/customise/painting';
+import { getSetting } from '@/lib/app-settings';
+import { describePetForPainting } from '@/lib/customise/describe-pet';
+import { parsePaintingPromptVersion, buildPaintingPrompt, paintingRequest, imageFrom, sniffImageType, CUSTOMER_PREVIEW_SIZE } from '@/lib/customise/painting';
 import { renderPrintMaster } from '@/lib/print/print-master';
 import { generateWithUsage, geminiTokens } from '@/lib/ai/usage';
 import { costOf } from '@/lib/ai/prices';
@@ -87,7 +89,13 @@ export async function POST(request: NextRequest) {
     }
     const sizeInstruction = petUrls.length > 1 ? buildSizeInstruction(petUrls.map(() => ({ name: 'Pet', animalType: 'dog' as const }))) : undefined;
     const aspectRatio = d.formats?.aspect_ratio ?? undefined;
+    // Exactly what customers get: the setting, and for one pet the description step
+    const promptVersion = await getSetting('painting_prompt_version').then(parsePaintingPromptVersion, () => 'likeness' as const);
+    const likeness = promptVersion === 'likeness' && petUrls.length === 1
+      ? await describePetForPainting({ data: petImageData[0], mimeType: sniffImageType(Buffer.from(petImageData[0], 'base64')) })
+      : null;
     const prompt = buildPaintingPrompt({
+      promptVersion, likeness, customerBreedName: undefined, designBreedName: d.breeds?.name,
       variationPromptTemplate: d.generation_parameters?.variation_prompt_template,
       aspectRatio, sizeInstruction, slotPlan,
       petCount: petUrls.length,

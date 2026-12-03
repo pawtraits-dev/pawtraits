@@ -1,4 +1,5 @@
 import { buildMultiSubjectReplacementPrompt, VariationPromptBuilder, type SlotReplacement } from '@/lib/variation-prompt-builder';
+import type { PetLikeness } from '@/lib/customise/describe-pet';
 import { GEMINI_IMAGE_MODELS, GEMINI_IMAGE_SIZES, geminiImageConfig, ratioOfImage } from '@/lib/gemini-models';
 
 /**
@@ -19,6 +20,90 @@ export interface PaintingPromptInput {
   styleName: string;
   breedName: string;
   petCharacteristics?: { pose?: string; gaze?: string; expression?: string; detectedBreed?: string; detectedCoat?: string };
+  /** 'likeness' (default): the customer's pet comes first. 'classic': the prompt used before 3 Dec 2026. */
+  promptVersion?: PaintingPromptVersion;
+  /** The customer's pet in words (single pet, likeness version) */
+  likeness?: PetLikeness | null;
+  /** The customer's pet's breed (saved pet or detected) and the design's breed, for the likeness prompt */
+  customerBreedName?: string;
+  designBreedName?: string;
+}
+
+export type PaintingPromptVersion = 'likeness' | 'classic';
+
+/** The setting painting_prompt_version: anything but 'classic' (missing, bad value, read error) means 'likeness' */
+export function parsePaintingPromptVersion(value: unknown): PaintingPromptVersion {
+  return value === 'classic' ? 'classic' : 'likeness';
+}
+
+export interface LikenessPromptInput {
+  variationPromptTemplate?: string;
+  aspectRatio?: string;
+  sizeInstruction?: string;
+  customerBreedName?: string;
+  designBreedName?: string;
+  likeness?: PetLikeness | null;
+}
+
+/** True when both breeds are known and the same (case-insensitive) */
+export function sameBreedName(a?: string, b?: string): boolean {
+  const n = (x?: string) => (x ?? '').trim().toLowerCase();
+  return !!n(a) && n(a) === n(b);
+}
+
+/** Said before the design's preservation list, so its description of the original animal is not followed */
+export const IGNORE_ORIGINAL_ANIMAL = 'Keep these from the reference. Ignore anything in this list that describes the original animal\u2019s colours, markings, breed or age: those come from the customer\u2019s pet.';
+
+const FALLBACK_KEEP = `- The background, composition, framing and camera angle
+- The lighting, shadows and highlights
+- The props, objects, outfit and scenery
+- The colour palette and mood
+- The artistic style, brushwork and texture`;
+
+function likenessBlock(l: PetLikeness): string {
+  const line = (label: string, v: string) => (v ? `\n- ${label}: ${v}` : '');
+  const coat = [l.coat_colours, l.coat_pattern, l.coat_length_texture].filter(Boolean).join('; ');
+  const ageBuild = [l.age, l.build].filter(Boolean).join('; ');
+  return `What this pet looks like (from its photo):${line('Summary', l.summary)}${line('Coat', coat)}${line('Face', l.face)}${line('Eyes', l.eyes)}${line('Ears', l.ears)}${line('Body markings', l.body_markings)}${line('Age and build', ageBuild)}${line('Distinctive', l.distinctive)}`;
+}
+
+/**
+ * Single-pet prompt, likeness first: (1) this pet's own look, (2) the reference's pose and position,
+ * (3) the reference's setting, props, lighting and style, (4) the format (aspect ratio, said once).
+ */
+export function buildLikenessPrompt(p: LikenessPromptInput): string {
+  const same = sameBreedName(p.customerBreedName, p.designBreedName);
+  let orientation = '';
+  if (p.aspectRatio) {
+    const [w, h] = p.aspectRatio.split(':').map(Number);
+    orientation = w > h ? 'landscape' : h > w ? 'portrait' : 'square';
+  }
+  const format = p.aspectRatio ? `Output ${p.aspectRatio} ${orientation}, the same shape as the reference.` : 'Output the same shape as the reference.';
+  return `You are Pawcasso, a portrait painter. You are given TWO images:
+1. REFERENCE (first image): a finished painting. Use it for the pose, position in the frame, setting, props, outfit, lighting and painting style.
+2. THE CUSTOMER'S PET (second image): a photo of the owner's own pet. Use it for everything about how the animal looks.
+
+Paint the customer's pet into the reference painting. The owner must recognise their own pet instantly. That matters more than anything else.
+
+1. LIKENESS: THIS PET, NOT THE ONE IN THE REFERENCE
+- The animal in the reference is a different individual, ${same ? 'even though it is the same breed' : 'and may be a different breed'}. Do NOT keep its colours, markings, face pattern, age or build.
+- Copy from the customer's photo, exactly: coat colours and where each colour falls; the shape and width of any facial blaze, mask or muzzle colour; eye colour; ear shape, set and colour; chest, leg and paw markings; coat length and texture; age (a puppy or kitten stays a puppy or kitten); size and build; anything distinctive.
+- Keep the breed of the customer's pet: ${p.customerBreedName?.trim() || 'as in the photo'}.${p.likeness ? `\n${likenessBlock(p.likeness)}` : ''}
+- If the photo and the description disagree, the photo wins.
+
+2. POSE AND POSITION FROM THE REFERENCE
+- Same pose, head angle, body orientation, leg and tail placement, size and position in the frame as the reference animal, adjusted only as this pet's own body shape needs.
+- Do not copy the pose, background or framing of the customer's photo.
+
+3. SETTING AND STYLE FROM THE REFERENCE
+${IGNORE_ORIGINAL_ANIMAL}
+${p.variationPromptTemplate || FALLBACK_KEEP}
+- Paint the pet in the same medium, brushwork, palette treatment and lighting as the reference, so it belongs in the picture. It must not look pasted in or photographic (unless the reference is a photograph).
+
+4. FORMAT
+- ${format}${p.sizeInstruction ? ` ${p.sizeInstruction}` : ''}
+
+Before you finish, check: would the owner say "that's my pet"? Check the face markings, coat colours and age against the photo. If not, fix the pet, not the background.`;
 }
 
 const promptBuilder = new VariationPromptBuilder();
@@ -35,7 +120,14 @@ export function buildPaintingPrompt(p: PaintingPromptInput): string {
         }));
     return buildMultiSubjectReplacementPrompt({
       compositionTemplate: p.variationPromptTemplate, aspectRatio: p.aspectRatio, sizeInstruction: p.sizeInstruction, slots,
+      likenessFirst: parsePaintingPromptVersion(p.promptVersion) === 'likeness',
       metadata: { themeName: p.themeName, styleName: p.styleName, formatName: 'portrait' },
+    });
+  }
+  if (parsePaintingPromptVersion(p.promptVersion) === 'likeness') {
+    return buildLikenessPrompt({
+      variationPromptTemplate: p.variationPromptTemplate, aspectRatio: p.aspectRatio, sizeInstruction: p.sizeInstruction,
+      customerBreedName: p.customerBreedName, designBreedName: p.designBreedName, likeness: p.likeness,
     });
   }
   return promptBuilder.buildSubjectReplacementPrompt({

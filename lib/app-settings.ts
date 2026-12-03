@@ -69,6 +69,8 @@ export const SETTING_DEFAULTS = {
   referral_friend_discount_pct: 10,
   /** Customer referrals: store credit for the referrer, as a % of their friend's first order */
   referral_referrer_credit_pct: 10,
+  /** How Pawcasso paints a customer's pet (Admin → Guest & Stall Settings): 'likeness' = the pet's own markings, colours and age come first; 'classic' = the prompt used before 3 Dec 2026. No row = 'likeness'. */
+  painting_prompt_version: 'likeness' as 'likeness' | 'classic',
   royal_mail: { service_uk: '', service_europe: '', service_world: '', packaging_grams: 120, print_grams_per_100cm2: 25, large_letter_max_prints: 2 } as RoyalMailSettings,
 };
 export interface RoyalMailSettings {
@@ -205,6 +207,8 @@ export function validateSetting(key: string, value: unknown): string | null {
       return value && typeof value === 'object' && !Array.isArray(value) ? null : 'Must be an object';
     case 'social_hero_item_id':
       return value === '' || (typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value)) ? null : 'Must be a social item id or empty';
+    case 'painting_prompt_version':
+      return value === 'likeness' || value === 'classic' ? null : 'Must be "likeness" or "classic"';
     case 'return_address':
       return typeof value === 'string' && value.length <= 160 ? null : 'Must be text, 160 characters max';
     case 'offers_round1_days':
