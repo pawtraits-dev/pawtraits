@@ -16,7 +16,7 @@ import { MultiSubjectEditor } from '@/components/admin/MultiSubjectEditor';
 import { CompositionAnalysisPanel } from '@/components/admin/CompositionAnalysisPanel';
 import { PreviewVariationPanel } from '@/components/admin/PreviewVariationPanel';
 import { VariationPromptBuilder } from '@/lib/variation-prompt-builder';
-import { nearestAllowedRatio } from '@/lib/print/print-geometry';
+import { ALLOWED_ASPECT_RATIOS, nearestAllowedRatio } from '@/lib/print/print-geometry';
 
 interface SubjectIdentification {
   subjectOrder: number;
@@ -251,13 +251,13 @@ export default function CatalogUploadPage() {
 
       console.log(`📐 Image dimensions: ${width}x${height}, aspect ratio: ${aspectRatio.toFixed(2)}`);
 
-      // Reference images must be 1:1, 2:3, 3:2 or 2:1 (see lib/print/print-geometry.ts)
+      // Reference images must be one of ALLOWED_ASPECT_RATIOS (see lib/print/print-geometry.ts)
       const { ratio, offBy } = nearestAllowedRatio(width, height);
       // 2:1 mug art comes out of Gemini as 21:9 and is cropped later, so allow more slack there
       const accepted = offBy <= 0.03 || (ratio === '2:1' && offBy <= 0.2);
       const matchedFormat = accepted ? formats.find(f => f.aspect_ratio === ratio && f.is_active !== false) : null;
       if (!accepted) {
-        setRatioWarning(`This image is ${width}×${height} (${aspectRatio.toFixed(2)}), which isn't one of the allowed shapes (1:1, 2:3, 3:2, 2:1). Nearest is ${ratio}, ${Math.round(offBy * 100)}% off — S and L prints are 3:4 crops of a 2:3 image, so an off-shape image will crop unpredictably. Re-export it at ${ratio}.`);
+        setRatioWarning(`This image is ${width}×${height} (${aspectRatio.toFixed(2)}), which isn't one of the allowed shapes (${ALLOWED_ASPECT_RATIOS.join(', ')}). Nearest is ${ratio}, ${Math.round(offBy * 100)}% off. Each print size is cut from the picture to its own shape, so an off-shape image will crop unpredictably. Re-export it at ${ratio}.`);
       } else if (!matchedFormat) {
         setRatioWarning(`No active ${ratio} format is set up — create one in Formats, or pick a format manually.`);
       } else {

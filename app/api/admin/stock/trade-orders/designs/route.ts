@@ -1,7 +1,7 @@
 /**
  * GET /api/admin/stock/trade-orders/designs?q=&page=&layout=&collection=&breed=&animal=&meta=1
  * Catalogue designs to add to a trade print order (listed, public designs; newest first).
- *   layout      portrait | landscape | square | wide   (the design's format: 2:3, 3:2, 1:1, 2:1)
+ *   layout      portrait | landscape | square | wide   (the design's format: 2:3 or 3:4, 3:2 or 4:3, 1:1, 2:1)
  *   collection  a collection id (its sub-collections included)
  *   breed       a breed id (main pet or any pet in a multi-pet design)
  *   animal      dog | cat
@@ -23,7 +23,7 @@ import { onlyOriginals, onlyVersions } from '@/lib/catalog/originals';
 export const dynamic = 'force-dynamic';
 const PAGE = 36;
 const UUID = /^[0-9a-f-]{36}$/i;
-const LAYOUTS: Record<string, string> = { portrait: '2:3', landscape: '3:2', square: '1:1', wide: '2:1' };
+const LAYOUTS: Record<string, string[]> = { portrait: ['2:3', '3:4'], landscape: ['3:2', '4:3'], square: ['1:1'], wide: ['2:1'] };
 const NONE = '00000000-0000-0000-0000-000000000000';
 
 export async function GET(request: NextRequest) {
@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
   // Layout: designs whose format has that shape
   const layout = LAYOUTS[p.get('layout') || ''];
   if (layout) {
-    const { data: formats } = await supabase.from('formats').select('id').eq('aspect_ratio', layout);
+    const { data: formats } = await supabase.from('formats').select('id').in('aspect_ratio', layout);
     query = query.in('format_id', (formats ?? []).map(f => f.id).concat(NONE));
   }
 
