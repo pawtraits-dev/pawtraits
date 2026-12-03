@@ -62,12 +62,12 @@ export function readStoredLikeness(source: any): PetLikeness | null {
   return cleanLikeness(source?.likeness);
 }
 
-export const LIKENESS_QUESTION = `You are helping a painter paint THIS exact pet so its owner recognises it at once. Look only at the main pet in the photo. Describe what makes this individual animal look like itself, as precisely as a portrait painter needs: the exact coat colours (say "dark chocolate brown" rather than "dark" if that is what you see; if the light makes a colour uncertain, say which you think is most likely), where each colour is, the shape and width of any facial blaze or mask, muzzle colour, eye colour, ear shape, set and colour, chest, leg and paw markings, tail, coat length and texture, age (a puppy or kitten must stay young), size and build, and anything distinctive (a split face, a spot, a scar, odd-coloured eyes). Do not describe the background, the pose or the photo quality.
+export const LIKENESS_QUESTION = `You are helping a painter paint THIS exact pet so its owner recognises it at once. Look only at the main pet in the photo. Describe what makes this individual animal look like itself, as precisely as a portrait painter needs: the exact coat colours (say "dark chocolate brown" rather than "dark" if that is what you see; if the light makes a colour uncertain, say which you think is most likely), where each colour is, the shape and width of any facial blaze or mask, muzzle colour, eye colour, ear shape, set and colour, chest, leg and paw markings, tail, coat length and texture, age (a puppy or kitten must stay young), size and build, and anything distinctive (a split face, a spot, a scar, odd-coloured eyes). Do not describe the background, the pose or the photo quality. Do not describe collars, harnesses, clothes, toys, people or other animals.
 Reply with JSON only, in this shape (each text field under 200 characters):
 {"animal": "dog|cat|other", "age": "puppy|kitten|young|adult|senior", "coat_colours": "...", "coat_pattern": "...", "coat_length_texture": "...", "face": "...", "eyes": "...", "ears": "...", "body_markings": "...", "build": "...", "distinctive": "...", "summary": "one sentence, under 40 words"}`;
 
 const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-const MAX_BASE64_CHARS = 6_500_000; // about 4.8 MB of image: Claude's limit is 5 MB
+const MAX_BASE64_CHARS = 5_000_000; // Claude's 5 MB image limit counts the base64 text
 
 let client: Anthropic | null = null;
 
@@ -83,7 +83,7 @@ export async function describePetForPainting(
     const data = photo.data.startsWith('data:') ? photo.data.split(',')[1] ?? '' : photo.data;
     if (!MEDIA_TYPES.includes(mediaType) || !data || data.length > MAX_BASE64_CHARS) return null;
 
-    client ??= new Anthropic({ apiKey });
+    client ??= new Anthropic({ apiKey, timeout: LIKENESS_TIMEOUT_MS, maxRetries: 0 }); // the request itself stops at the timeout too
     const call = createWithUsage<any>(client, { feature: 'pet-likeness', customerImageId: opts.customerImageId ?? null }, {
       model: MODEL, max_tokens: 700,
       messages: [{ role: 'user', content: [

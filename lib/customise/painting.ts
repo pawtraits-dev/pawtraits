@@ -72,7 +72,6 @@ function likenessBlock(l: PetLikeness): string {
  * (3) the reference's setting, props, lighting and style, (4) the format (aspect ratio, said once).
  */
 export function buildLikenessPrompt(p: LikenessPromptInput): string {
-  const same = sameBreedName(p.customerBreedName, p.designBreedName);
   let orientation = '';
   if (p.aspectRatio) {
     const [w, h] = p.aspectRatio.split(':').map(Number);
@@ -86,8 +85,9 @@ export function buildLikenessPrompt(p: LikenessPromptInput): string {
 Paint the customer's pet into the reference painting. The owner must recognise their own pet instantly. That matters more than anything else.
 
 1. LIKENESS: THIS PET, NOT THE ONE IN THE REFERENCE
-- The animal in the reference is a different individual, ${same ? 'even though it is the same breed' : 'and may be a different breed'}. Do NOT keep its colours, markings, face pattern, age or build.
-- Copy from the customer's photo, exactly: coat colours and where each colour falls; the shape and width of any facial blaze, mask or muzzle colour; eye colour; ear shape, set and colour; chest, leg and paw markings; coat length and texture; age (a puppy or kitten stays a puppy or kitten); size and build; anything distinctive.
+- The animal in the reference is a different individual, even if it is the same breed or looks very alike. Do NOT keep its colours, markings, face pattern or age.
+- Copy from the customer's photo, exactly: coat colours and where each colour falls; the shape and width of any facial blaze, mask or muzzle colour; eye colour; ear shape, set and colour; chest, leg and paw markings; coat length and texture; age (a puppy or kitten stays a puppy or kitten); build (stocky, slender, fluffy), within the reference's pose and outfit; anything distinctive.
+- Ignore collars, harnesses, clothes, toys, people and other animals in the photo.
 - Keep the breed of the customer's pet: ${p.customerBreedName?.trim() || 'as in the photo'}.${p.likeness ? `\n${likenessBlock(p.likeness)}` : ''}
 - If the photo and the description disagree, the photo wins.
 

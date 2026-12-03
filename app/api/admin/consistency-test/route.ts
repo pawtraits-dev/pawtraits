@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { v2 as cloudinary } from 'cloudinary';
 import { requireAdmin, serviceClient } from '@/lib/qr/server';
-import { buildPaintingPrompt, paintingRequest, imageFrom, CUSTOMER_PREVIEW_SIZE } from '@/lib/customise/painting';
+import { buildPaintingPrompt, paintingRequest, imageFrom, CUSTOMER_PREVIEW_SIZE, parsePaintingPromptVersion, sniffImageType } from '@/lib/customise/painting';
+import { describePetForPainting } from '@/lib/customise/describe-pet';
+import { getSetting } from '@/lib/app-settings';
 import { buildFocusedPaintingPrompt } from '@/lib/customise/focused-prompt';
 import { generateWithUsage, geminiTokens } from '@/lib/ai/usage';
 import { costOf } from '@/lib/ai/prices';
@@ -19,9 +21,10 @@ const LIVE_MODEL = 'gemini-nano-banana-2.1';
 const OLD_MODEL = 'gemini-3-pro-image';
 
 type DesignImage = 'live' | 'clean';
-type PromptKind = 'live' | 'focused';
+type PromptKind = 'live' | 'focused' | 'classic';
 const VARIANTS: Record<string, { label: string; model: string; design: DesignImage; prompt: PromptKind }> = {
   live: { label: 'As live now', model: LIVE_MODEL, design: 'live', prompt: 'live' },
+  classic: { label: 'Classic prompt (before 3 Dec 2026)', model: LIVE_MODEL, design: 'live', prompt: 'classic' },
   clean: { label: 'Clean design image', model: LIVE_MODEL, design: 'clean', prompt: 'live' },
   'clean-focused': { label: 'Clean design + focused prompt', model: LIVE_MODEL, design: 'clean', prompt: 'focused' },
   old: { label: 'Old model (3 Pro Image), as live', model: OLD_MODEL, design: 'live', prompt: 'live' },
@@ -156,11 +159,19 @@ export async function POST(request: NextRequest) {
     const designB64 = Object.fromEntries(Array.from(needed).map((k, i) => [k, designData[i]])) as Record<DesignImage, string>;
 
     const aspectRatio = one(d.formats)?.aspect_ratio ?? undefined;
+    // "As live now" is exactly what customers get: the setting, and the description step for the likeness prompt
+    const promptVersion = await getSetting('painting_prompt_version').then(parsePaintingPromptVersion, () => 'likeness' as const);
+    const likeness = promptVersion === 'likeness'
+      ? await describePetForPainting({ data: petData, mimeType: sniffImageType(Buffer.from(petData, 'base64')) })
+      : null;
+    const base = {
+      variationPromptTemplate: d.generation_parameters?.variation_prompt_template, aspectRatio, petCount: 1,
+      themeName: one(d.themes)?.name || 'Custom', styleName: one(d.styles)?.name || 'Portrait', breedName: one(d.breeds)?.name || 'Pet',
+      designBreedName: one(d.breeds)?.name,
+    };
     const prompts: Record<PromptKind, string> = {
-      live: buildPaintingPrompt({
-        variationPromptTemplate: d.generation_parameters?.variation_prompt_template, aspectRatio, petCount: 1,
-        themeName: one(d.themes)?.name || 'Custom', styleName: one(d.styles)?.name || 'Portrait', breedName: one(d.breeds)?.name || 'Pet',
-      }),
+      live: buildPaintingPrompt({ ...base, promptVersion, likeness }),
+      classic: buildPaintingPrompt({ ...base, promptVersion: 'classic' }),
       focused: buildFocusedPaintingPrompt({ designAnimal: one(d.breeds)?.name, aspectRatio }),
     };
 
