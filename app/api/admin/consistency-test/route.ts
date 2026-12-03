@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { v2 as cloudinary } from 'cloudinary';
 import { requireAdmin, serviceClient } from '@/lib/qr/server';
-import { buildPaintingPrompt, paintingRequest, imageFrom, CUSTOMER_PREVIEW_SIZE, parsePaintingPromptVersion, sniffImageType } from '@/lib/customise/painting';
+import { buildPaintingPrompt, buildLikenessExperimentPrompt, paintingRequest, imageFrom, CUSTOMER_PREVIEW_SIZE, parsePaintingPromptVersion, sniffImageType, type LikenessExperimentKind } from '@/lib/customise/painting';
+import { cropPetPhoto, blurredPoseGuide } from '@/lib/customise/pet-crop';
+import { emptySceneOf, cachedEmptyScene, poseWordsOf } from '@/lib/customise/empty-scene';
+import { subjectsOf } from '@/lib/catalog/slots-server';
 import { describePetForPainting } from '@/lib/customise/describe-pet';
 import { getSetting } from '@/lib/app-settings';
 import { buildFocusedPaintingPrompt } from '@/lib/customise/focused-prompt';
@@ -20,15 +23,28 @@ const FOLDER = 'pawtraits/consistency-tests';
 const LIVE_MODEL = 'gemini-nano-banana-2.1';
 const OLD_MODEL = 'gemini-3-pro-image';
 
-type DesignImage = 'live' | 'clean';
-type PromptKind = 'live' | 'focused' | 'classic';
-const VARIANTS: Record<string, { label: string; model: string; design: DesignImage; prompt: PromptKind }> = {
+type DesignImage = 'live' | 'clean' | 'empty';
+type PromptKind = 'live' | 'focused' | 'classic' | 'crop' | 'crop-no-words' | 'empty' | 'empty-no-words' | 'empty-pose' | 'empty-pose-no-words';
+/** photo: what the pet image is ('crop' = cropped close to the pet); guide: a blurred pose guide goes between the design and the photo */
+type Variant = { label: string; model: string; design: DesignImage; prompt: PromptKind; photo?: 'full' | 'crop'; guide?: boolean };
+const VARIANTS: Record<string, Variant> = {
   live: { label: 'As live now', model: LIVE_MODEL, design: 'live', prompt: 'live' },
   classic: { label: 'Classic prompt (before 3 Dec 2026)', model: LIVE_MODEL, design: 'live', prompt: 'classic' },
   clean: { label: 'Clean design image', model: LIVE_MODEL, design: 'clean', prompt: 'live' },
   'clean-focused': { label: 'Clean design + focused prompt', model: LIVE_MODEL, design: 'clean', prompt: 'focused' },
   old: { label: 'Old model (3 Pro Image), as live', model: OLD_MODEL, design: 'live', prompt: 'live' },
   'old-clean-focused': { label: 'Old model + clean design + focused prompt', model: OLD_MODEL, design: 'clean', prompt: 'focused' },
+  'likeness-crop': { label: 'Likeness + pet photo cropped close', model: LIVE_MODEL, design: 'live', prompt: 'crop', photo: 'crop' },
+  'crop-no-words': { label: 'Pet cropped close, no written description', model: LIVE_MODEL, design: 'live', prompt: 'crop-no-words', photo: 'crop' },
+  'empty-scene': { label: 'Animal removed from design + pet cropped close', model: LIVE_MODEL, design: 'empty', prompt: 'empty', photo: 'crop' },
+  'empty-scene-no-words': { label: 'Animal removed + pet cropped close, no written description', model: LIVE_MODEL, design: 'empty', prompt: 'empty-no-words', photo: 'crop' },
+  'empty-scene-pose': { label: 'Animal removed + blurred pose guide + pet cropped close', model: LIVE_MODEL, design: 'empty', prompt: 'empty-pose', photo: 'crop', guide: true },
+  'empty-scene-pose-no-words': { label: 'Animal removed + blurred pose guide + pet cropped close, no written description', model: LIVE_MODEL, design: 'empty', prompt: 'empty-pose-no-words', photo: 'crop', guide: true },
+};
+const EXPERIMENT_KIND: Partial<Record<PromptKind, { kind: LikenessExperimentKind; words: boolean }>> = {
+  crop: { kind: 'crop', words: true }, 'crop-no-words': { kind: 'crop', words: false },
+  empty: { kind: 'empty-scene', words: true }, 'empty-no-words': { kind: 'empty-scene', words: false },
+  'empty-pose': { kind: 'empty-scene-pose', words: true }, 'empty-pose-no-words': { kind: 'empty-scene-pose', words: false },
 };
 const MAX_CALLS = 15;
 const PARALLEL = 8;
@@ -97,6 +113,9 @@ export async function GET() {
       at: rows[rows.length - 1].created_at,
       size: rows[0].image_size,
       petUrl: rows.find((r) => r.meta.petUrl)?.meta.petUrl ?? null,
+      cropUrl: rows.find((r) => r.meta.cropUrl)?.meta.cropUrl ?? null,
+      guideUrl: rows.find((r) => r.meta.guideUrl)?.meta.guideUrl ?? null,
+      likeness: rows.find((r) => r.meta.likeness)?.meta.likeness ?? null,
       design: { id: d.id ?? rows[0].image_id, title: (d.description || '').replace(/\*\*/g, '').slice(0, 80), aspectRatio: one(d.formats)?.aspect_ratio ?? null, animal: one(d.breeds)?.name ?? null },
       designUrls,
       prompts: {},
@@ -131,9 +150,18 @@ export async function POST(request: NextRequest) {
   const cloudPrefix = `https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/image/upload/`;
   if (!(photo && typeof photo === 'object') && !petUrlIn.startsWith(cloudPrefix)) return NextResponse.json({ error: 'Add a pet photo or pick one from a recent customisation' }, { status: 400 });
 
+  // The empty scene is made once per design and kept; it only counts as a call when it has to be made
+  const wantsEmpty = keys.some((k) => VARIANTS[k].design === 'empty');
+  const wantsGuide = keys.some((k) => VARIANTS[k].guide);
+  const wantsCrop = keys.some((k) => VARIANTS[k].photo === 'crop');
+  const cachedEmpty = wantsEmpty ? await cachedEmptyScene(catalogImageId) : null;
+  if (wantsEmpty && !cachedEmpty && keys.length * repeats + 1 > MAX_CALLS) {
+    return NextResponse.json({ error: `The animal has to be removed from this design first (one extra painting), so at most ${MAX_CALLS - 1} paintings this time` }, { status: 400 });
+  }
+
   const supabase = serviceClient();
   const { data: design } = await supabase.from('image_catalog')
-    .select('id, cloudinary_public_id, public_url, description, generation_parameters, breeds (name), themes (name), styles (name), formats (aspect_ratio)')
+    .select('id, cloudinary_public_id, public_url, description, generation_parameters, subjects, breeds (name), themes (name), styles (name), formats (aspect_ratio)')
     .eq('id', catalogImageId).maybeSingle();
   if (!design) return NextResponse.json({ error: 'Design not found' }, { status: 404 });
   const d: any = design;
@@ -149,39 +177,81 @@ export async function POST(request: NextRequest) {
       petUrl = up.secure_url;
     }
 
-    const designUrls: Record<DesignImage, string> = {
+    const designUrls: Record<string, string> = {
       live: d.public_url,
       // The design's original, no watermark, 1024 px wide
       clean: cloudinary.url(d.cloudinary_public_id, { width: 1024, crop: 'limit', format: 'jpg', quality: 90, secure: true }),
     };
-    const needed = new Set(keys.map((k) => VARIANTS[k].design));
-    const [petData, ...designData] = await Promise.all([fetchBase64(petUrl), ...Array.from(needed).map((k) => fetchBase64(designUrls[k]))]);
-    const designB64 = Object.fromEntries(Array.from(needed).map((k, i) => [k, designData[i]])) as Record<DesignImage, string>;
+    // The empty scene and the pose guide are made from the clean design
+    const needed = new Set<'live' | 'clean'>(keys.map((k) => VARIANTS[k].design).filter((x): x is 'live' | 'clean' => x !== 'empty'));
+    if (wantsEmpty || wantsGuide) needed.add('clean');
+    const neededList = Array.from(needed);
+    const [petData, ...designData] = await Promise.all([fetchBase64(petUrl), ...neededList.map((k) => fetchBase64(designUrls[k]))]);
+    const designB64: Record<string, string> = Object.fromEntries(neededList.map((k, i) => [k, designData[i]]));
 
     const aspectRatio = one(d.formats)?.aspect_ratio ?? undefined;
-    // "As live now" is exactly what customers get: the setting, and the description step for the likeness prompt
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    // "As live now" is exactly what customers get: the setting, and the description step for the likeness prompt.
+    // The new set-ups use the description (and its box for the close crop) whatever the setting says.
     const promptVersion = await getSetting('painting_prompt_version').then(parsePaintingPromptVersion, () => 'likeness' as const);
-    const likeness = promptVersion === 'likeness'
-      ? await describePetForPainting({ data: petData, mimeType: sniffImageType(Buffer.from(petData, 'base64')) })
-      : null;
+    const wantsExperiments = keys.some((k) => EXPERIMENT_KIND[VARIANTS[k].prompt]);
+    // The description (once per test, reused by every run) and the empty scene (one call, only when not cached) run together
+    const [likeness, emptyScene] = await Promise.all([
+      promptVersion === 'likeness' || wantsExperiments
+        ? describePetForPainting({ data: petData, mimeType: sniffImageType(Buffer.from(petData, 'base64')) })
+        : Promise.resolve(null),
+      wantsEmpty
+        ? emptySceneOf(ai, designB64.clean, catalogImageId, { model: LIVE_MODEL, aspectRatio, imageSize: CUSTOMER_PREVIEW_SIZE, testId, cached: cachedEmpty })
+        : Promise.resolve(null),
+    ]);
+    if (emptyScene) { designUrls.empty = emptyScene.url; designB64.empty = emptyScene.base64; }
+
+    // Pet photo cropped close (Haiku's box, padded); the original when there is no box
+    let cropB64 = petData, cropUrl: string | null = null, cropped = false;
+    if (wantsCrop) {
+      cropB64 = await cropPetPhoto(petData, likeness?.box);
+      cropped = cropB64 !== petData;
+      cropUrl = (await upload(Buffer.from(cropB64, 'base64'), `${testId}/pet-crop`)).secure_url;
+    }
+    const cropMime = sniffImageType(Buffer.from(cropB64, 'base64'));
+    let guideB64: string | null = null, guideUrl: string | null = null;
+    if (wantsGuide) {
+      guideB64 = await blurredPoseGuide(designB64.clean);
+      if (guideB64) guideUrl = (await upload(Buffer.from(guideB64, 'base64'), `${testId}/pose-guide`)).secure_url;
+    }
+
     const base = {
       variationPromptTemplate: d.generation_parameters?.variation_prompt_template, aspectRatio, petCount: 1,
       themeName: one(d.themes)?.name || 'Custom', styleName: one(d.styles)?.name || 'Portrait', breedName: one(d.breeds)?.name || 'Pet',
       designBreedName: one(d.breeds)?.name,
     };
-    const prompts: Record<PromptKind, string> = {
+    const poseWords = poseWordsOf(subjectsOf(d));
+    const prompts: Partial<Record<PromptKind, string>> = {
       live: buildPaintingPrompt({ ...base, promptVersion, likeness }),
       classic: buildPaintingPrompt({ ...base, promptVersion: 'classic' }),
       focused: buildFocusedPaintingPrompt({ designAnimal: one(d.breeds)?.name, aspectRatio }),
     };
+    for (const [pk, e] of Object.entries(EXPERIMENT_KIND) as [PromptKind, { kind: LikenessExperimentKind; words: boolean }][]) {
+      prompts[pk] = buildLikenessExperimentPrompt(e.kind, { variationPromptTemplate: base.variationPromptTemplate, aspectRatio, designBreedName: base.designBreedName, likeness, withDescription: e.words, poseWords });
+    }
+    const extras = (v: Variant) => (EXPERIMENT_KIND[v.prompt] ? { cropUrl, guideUrl: v.guide ? guideUrl : null, likeness } : {});
 
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     const jobs = keys.flatMap((key) => Array.from({ length: repeats }, (_, r) => async () => {
       const v = VARIANTS[key];
       const started = Date.now();
       try {
-        const req = { ...paintingRequest({ prompt: prompts[v.prompt], catalogImageData: designB64[v.design], petImageData: [petData], aspectRatio, imageSize: CUSTOMER_PREVIEW_SIZE }), model: v.model };
-        const response = await generateWithUsage(ai, { feature: 'consistency-test', imageId: d.id, meta: { testId, variant: key, repeat: r + 1, petUrl, designUrl: designUrls[v.design], aspectRatio: aspectRatio ?? null } }, req);
+        let pets: string[] = [petData], mimes: string[] | undefined;
+        if (v.photo === 'crop') {
+          if (v.guide) {
+            if (!guideB64) throw new Error('The pose guide could not be made');
+            pets = [guideB64, cropB64]; mimes = ['image/jpeg', cropMime];
+          } else { pets = [cropB64]; mimes = [cropMime]; }
+        }
+        const req = {
+          ...paintingRequest({ prompt: prompts[v.prompt]!, catalogImageData: designB64[v.design], petImageData: pets, aspectRatio, imageSize: CUSTOMER_PREVIEW_SIZE, petMimeTypes: mimes, catalogMimeType: v.design === 'empty' ? sniffImageType(Buffer.from(designB64.empty, 'base64')) : undefined }),
+          model: v.model,
+        };
+        const response = await generateWithUsage(ai, { feature: 'consistency-test', imageId: d.id, meta: { testId, variant: key, repeat: r + 1, petUrl, designUrl: designUrls[v.design], aspectRatio: aspectRatio ?? null, ...extras(v) } }, req);
         const seconds = Math.round((Date.now() - started) / 100) / 10;
         const base64 = imageFrom(response);
         if (!base64) throw new Error(`No image (${(response as any)?.candidates?.[0]?.finishReason || 'no reason given'})`);
@@ -202,6 +272,8 @@ export async function POST(request: NextRequest) {
       design: { id: d.id, title: (d.description || '').replace(/\*\*/g, '').slice(0, 80), aspectRatio: aspectRatio ?? null, animal: one(d.breeds)?.name ?? null },
       size: CUSTOMER_PREVIEW_SIZE,
       petUrl,
+      cropUrl, cropped, guideUrl, likeness,
+      emptyScene: emptyScene ? { url: emptyScene.url, cached: emptyScene.cached } : null,
       designUrls,
       prompts,
       variants: keys.map((key) => ({ key, ...VARIANTS[key] })),
