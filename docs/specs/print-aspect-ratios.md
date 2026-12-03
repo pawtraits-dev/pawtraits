@@ -62,3 +62,13 @@ The buy sheet shows each size as a small thumbnail cut to that size's shape, and
 | Customer | `components/customise/BuyOptionsSheet.tsx` (shape thumbnails + trim note) |
 | 4K masters | `lib/print/print-master.ts` (`ensurePrintMaster`, `finishPrintFiles`) — called from the Stripe webhook via `after()` and from Rebuild print files |
 | Tests | `scripts/test-print-geometry.ts` (20 checks) |
+
+## Crop position (3 Dec 2026)
+
+- `image_catalog.print_crop_x` and `print_crop_y` (migration `2026-12-03-print-crop-position.sql`) say where the trim sits: 0 keeps the left or top edge, 0.5 the middle, 1 the right or bottom edge. NULL is the middle, so nothing changes until a position is saved.
+- Only where the crop sits moves. Its size, the dpi and the AI upscale decision are the same at every position (`positionedCrop` in `lib/print/print-geometry.ts`; helpers in `lib/print/print-crop.ts`).
+- Used by order print files (new orders, **Rebuild print files**, 4K-master rebuilds), trade printer files, framed prints, and the buy-sheet size thumbnails. Set in Admin, Image Details, **Print crop**, and on the upload page.
+- Customised pictures print with their design's position (`CUSTOM_PICTURES_USE_DESIGN_CROP`, default true; mug wraps never do).
+- Orders already placed keep their files until **Rebuild print files**; orders already at Gelato cannot be rebuilt.
+- Framed-card buy-sheet thumbnails (made by the server) and framed downloads stay centred.
+- The saved position is read only through `lib/print/print-crop-server.ts`, which never throws, so a missing column means centre.

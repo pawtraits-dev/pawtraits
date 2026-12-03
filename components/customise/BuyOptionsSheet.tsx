@@ -15,7 +15,8 @@ import { useHybridCart } from '@/lib/hybrid-cart-context';
 import { useToast } from '@/components/ui/use-toast';
 import { buildStallCartProduct, SIZE_NAMES, isStallProductId } from '@/lib/cart/items';
 import { track } from '@/lib/tracking/events';
-import { orientationOf, printSizeFor, type Orientation } from '@/lib/print/print-geometry';
+import { orientationOf, printSizeFor, type CropPosition, type Orientation } from '@/lib/print/print-geometry';
+import { cssObjectPosition } from '@/lib/print/print-crop';
 import { orientedSize } from '@/lib/products/shape-family';
 import { shippingSummary } from '@/lib/shipping/rates';
 import { framedProductAllowed } from '@/lib/frames/rules';
@@ -37,6 +38,8 @@ export interface BuyTarget {
   physicalOnly?: boolean;
   /** A framed card: a print, a download or both (not a mug or phone case); each print size shows the frame fitted to its shape (watermarked thumbnails from the server) */
   frame?: { thumbs: Partial<Record<'2:3' | '3:4', string>> | null } | null;
+  /** Where the design's print crops sit (lib/print/print-crop.ts); null = centre */
+  printCrop?: CropPosition | null;
 }
 
 export interface StallOfferView {
@@ -231,7 +234,7 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
     const size = printSizeFor(p.width_cm!, p.height_cm!, orientation!);
     const shape = target.frame ? framedPrintShape(size) : null;
     const framedSrc = shape ? target.frame?.thumbs?.[shape] : null;
-    return <ShapeThumb src={framedSrc || target.imageUrl} {...size} fitted={!!framedSrc} />;
+    return <ShapeThumb src={framedSrc || target.imageUrl} {...size} fitted={!!framedSrc} position={target.printCrop} />;
   };
 
   // What the buttons will buy, in words
@@ -326,7 +329,7 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
                     subtitle={anyPrintSelected ? 'Comes free with the print you’ve chosen' : 'High-resolution Pawtrait · instant · perfect for phones and socials'}
                     price={anyPrintSelected ? 'Free' : gbp(pence(p.pricing))}
                     wasPrice={anyPrintSelected ? gbp(pence(p.pricing)) : undefined}
-                    thumb={target.frame ? <ShapeThumb src={target.frame.thumbs?.['2:3'] || target.imageUrl} widthMm={200} heightMm={300} fitted={!!target.frame.thumbs?.['2:3']} /> : undefined} />
+                    thumb={target.frame ? <ShapeThumb src={target.frame.thumbs?.['2:3'] || target.imageUrl} widthMm={200} heightMm={300} fitted={!!target.frame.thumbs?.['2:3']} position={target.printCrop} /> : undefined} />
                 ))}
               </div>
             </section>
@@ -420,13 +423,13 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
   );
 }
 
-/** The design cropped to a print's shape — exactly how that size will be printed (centre crop). */
-function ShapeThumb({ src, widthMm, heightMm, fitted }: { src: string; widthMm: number; heightMm: number; fitted?: boolean }) {
+/** The design cropped to a print's shape — exactly how that size will be printed (at the design's print crop position). */
+function ShapeThumb({ src, widthMm, heightMm, fitted, position }: { src: string; widthMm: number; heightMm: number; fitted?: boolean; position?: CropPosition | null }) {
   const h = 44;
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={src} alt="" aria-hidden className={`shrink-0 rounded-md ${fitted ? 'object-fill' : 'object-cover object-center'} shadow-sm ring-1 ring-black/5`}
-      style={{ height: h, width: Math.round((h * widthMm) / heightMm) }} />
+      style={{ height: h, width: Math.round((h * widthMm) / heightMm), ...(fitted ? {} : { objectPosition: cssObjectPosition(position) }) }} />
   );
 }
 

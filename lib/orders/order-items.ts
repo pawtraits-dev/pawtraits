@@ -68,7 +68,7 @@ export async function createOrderItems(
       ? { product_type: 'stall_print', fulfillment_method: 'collected', size_code: stall[1] }
       : product ?? { product_type: 'physical_print', missing_product: item.productId };
 
-    const img = await resolveOrderImage(supabase, item.imageId);
+    const img = await resolveOrderImage(supabase, item.imageId, { printCrop: true });
     if (!img) console.error(`❌ Order ${order.id}: image ${item.imageId} not found in catalogue or custom images`);
 
     const isDigital = productData.product_type === 'digital_download';

@@ -42,6 +42,7 @@ import EmailPreviewCard from '@/components/previews/EmailPreviewCard';
 import { FrameSwitch, FrameToggle, type FrameChoiceInfo } from '@/components/customise/FrameToggle';
 import DesignQuizLink from '@/components/quiz/DesignQuizLink';
 import { collectionHref } from '@/lib/collections/href';
+import { CUSTOM_PICTURES_USE_DESIGN_CROP } from '@/lib/print/print-crop';
 
 interface Pet {
   pet_id: string;
@@ -69,6 +70,8 @@ interface CatalogImage {
   words?: { template: string; phrase: string; previewUrl: string; token: string } | null;
   /** Caption plate (Pawsonality type or Zodiac sign + tagline): optional; dog and cat wording */
   frame?: { dog: FrameCardText | null; cat: FrameCardText | null; designAnimal: 'dog' | 'cat'; nameMax: number; on: boolean; framedUrl?: string | null; cleanUrl?: string | null; previews: { dog: string | null; cat: string | null }; thumbs: Partial<Record<'2:3' | '3:4', string>> | null } | null;
+  /** Where the design's print crops sit (lib/print/print-crop.ts); null = centre */
+  printCrop?: { x?: number | null; y?: number | null } | null;
   caption?: { dog: CaptionText | null; cat: CaptionText | null; designAnimal: 'dog' | 'cat'; on: boolean; previews: { dog: string | null; cat: string | null } } | null;
   /** One per pet in the picture, left to right: photo N replaces slot N (multi-pet plan phase 2) */
   slots?: { label: string; breedName: string | null; animalType: 'dog' | 'cat' | null; pose: string | null }[];
@@ -497,11 +500,13 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
         formatId: catalogImage.format?.id, themeName: catalogImage.theme?.name,
         // The portrait's own state decides (a framed card is not a mug or phone case); before it is known, a framed design counts as framed
         frame: customImage.frameChoice ? (customImage.frameChoice.state === 'on' ? { thumbs: customImage.frame?.thumbs ?? null } : null) : (customImage.frame ?? (catalogImage.frame?.dog || catalogImage.frame?.cat ? { thumbs: null } : null)),
+        printCrop: CUSTOM_PICTURES_USE_DESIGN_CROP ? (catalogImage.printCrop ?? null) : null,
       }
     : {
         kind: 'catalog', imageId: catalogImage.id, catalogImageId: catalogImage.id, imageUrl: catalogImage.imageUrl,
         title: extractDescriptionTitle(catalogImage.description) || 'Pawtraits print', formatId: catalogImage.format?.id, themeName: catalogImage.theme?.name,
         frame: catalogImage.frame?.on ? { thumbs: catalogImage.frame.thumbs } : null,
+        printCrop: catalogImage.printCrop ?? null,
       };
 
   // Design page opened from a stall sticker: buy first (print in hand ticked), then the pet, other sizes, about, more like this

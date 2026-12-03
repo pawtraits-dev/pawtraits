@@ -14,6 +14,7 @@ import BuyOptionsSheet, { type BuyTarget } from '@/components/customise/BuyOptio
 import { customPortraitTitle } from '@/lib/cart/items';
 import EmailPreviewCard from '@/components/previews/EmailPreviewCard';
 import { FrameSwitch, type FrameChoiceInfo } from '@/components/customise/FrameToggle';
+import { CUSTOM_PICTURES_USE_DESIGN_CROP } from '@/lib/print/print-crop';
 
 export default function CustomPortraitPurchasePage() {
   const { id } = useParams() as { id: string };
@@ -42,6 +43,7 @@ export default function CustomPortraitPurchasePage() {
           formatId: cat?.format?.id,
           themeName: cat?.theme?.name,
           frame: c.frameChoice ? (c.frameChoice.state === 'on' ? (c.frame ?? { thumbs: null }) : null) : (c.frame ?? null),
+          printCrop: CUSTOM_PICTURES_USE_DESIGN_CROP ? (cat?.printCrop ?? null) : null,
         });
         setChoice(c.frameChoice ?? null);
       } catch (e: any) {

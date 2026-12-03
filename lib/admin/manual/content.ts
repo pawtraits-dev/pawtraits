@@ -1017,6 +1017,7 @@ export const GUIDES: Guide[] = [
           'Use **Generate Images** to build the prompt: choose the breed, theme, style and format and press **Generate Prompt**. **Copy Prompt** puts it on your clipboard.',
           'Make the picture with your usual tool, then upload it. In **Image Catalog**, press **Upload** for one picture or **Bulk upload** for many.',
           'On the upload page, fill in the details. Tick **Public (visible to customers)** only when it is ready.',
+          'After you choose the picture, **Print crop** shows how it fits each size. Move the slider if something important would be cut off.',
           'After saving, the design is filed into collections and tagged automatically.',
         ],
         links: [P.generate, P.imageCatalog],
@@ -1025,6 +1026,8 @@ export const GUIDES: Guide[] = [
         heading: 'Looking after a design',
         body: [
           'Click a design in **Image Catalog** to open **Image Details**. You can edit the description and tags and see the AI prompt.',
+          'Under **Print crop** you see how the picture fits Small, Medium and Large. Shaded parts are cut off. Move the slider until nothing important is lost, then press **Save position**. **Centre** puts it back in the middle.',
+          'Orders already placed keep their print files. To use a new position on an open order, open the order and choose **Rebuild print files**.',
           'The eye on a card hides a design from the public (**Hide from public**) or shows it (**Make public**).',
           'Deleting a design cannot be undone. Only the owner deletes.',
         ],

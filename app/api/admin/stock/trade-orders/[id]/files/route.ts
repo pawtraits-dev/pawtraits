@@ -21,7 +21,7 @@ export async function POST(_r: NextRequest, { params }: { params: Promise<{ id: 
   if (!order) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const { data: rows } = await supabase.from('trade_print_order_lines').select('*').eq('order_id', id).order('created_at');
   if (!rows?.length) return NextResponse.json({ error: 'Add some prints first' }, { status: 400 });
-  const info = await designInfo(supabase, rows.map(l => l.image_id));
+  const info = await designInfo(supabase, rows.map(l => l.image_id), { crops: true });
   const lines = sortTradeLines(rows, info);   // size, then dogs/cats, then breed: the file numbers follow this order
 
   const files = [];
@@ -31,7 +31,7 @@ export async function POST(_r: NextRequest, { params }: { params: Promise<{ id: 
     const d = info.get(l.image_id);
     const dims = d?.publicId && isTradeSize(l.size) ? await sourcePx(supabase, l, d.publicId) : null;
     if (!d?.publicId || !dims || !isTradeSize(l.size)) { problems.push(`${d?.title ?? l.image_id} (${l.size}): no print source`); continue; }
-    const p = linePrint(d.publicId, dims, l.size);
+    const p = linePrint(d.publicId, dims, l.size, d.crop);
     files.push({ name: fileStem(++n, d.title, l.size, p, l.quantity), url: p.url, widthMm: p.widthMm, heightMm: p.heightMm, quantity: l.quantity, size: l.size, title: d.title, finalDpi: p.finalDpi, quality: p.quality });
   }
   if (order.status === 'draft') {
