@@ -1122,7 +1122,7 @@ export const GUIDES: Guide[] = [
           'A customisation is a customer\'s pet painted into a design. A free preview is the first one they make. Pawcasso paints them.',
           'Open **Customisations**. **Analytics** shows totals, a daily chart and tables by design, breed and source. **All customisations** lists each one.',
           'You can search by email or pet name.',
-          'In **Guest & Stall Settings**, **How Pawcasso paints a customer’s pet** chooses how a single pet is painted. **Likeness first (new)** keeps the pet\'s own markings, colours and age and takes only the pose, setting and style from the design. It also paints from the original upload the design was made from, with your customer’s pet photo cropped close to the pet, so a pet is not mistaken for the design’s dog. Switch back to **Classic (before 3 Dec 2026)** if previews look worse.',
+          'In **Guest & Stall Settings**, **How Pawcasso paints a customer’s pet** chooses how a single pet is painted. **Likeness first (new)** keeps the pet\'s own markings, colours and age and takes only the pose, setting and style from the design. It also paints from the original upload the design was made from, with your customer’s pet photo cropped close to the pet, so a pet is not mistaken for the design’s animal. Switch back to **Classic (before 3 Dec 2026)** if previews look worse.',
         ],
         links: [P.customisations, P.guestStall],
       },

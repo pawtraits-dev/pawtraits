@@ -1,7 +1,7 @@
 /**
- * Admin consistency test only: crop the customer's pet photo close to the pet, so Gemini has as much
- * detail of THIS pet as it has of the design's animal. The box comes from the description step
- * (lib/customise/describe-pet.ts, PetLikeness.box). Customers are not affected.
+ * Crop the customer's pet photo close to the pet, so Gemini has as much detail of THIS pet as it has of the design's
+ * animal. The box comes from the description step (lib/customise/describe-pet.ts, PetLikeness.box). Used live for a
+ * single pet (lib/customise/generate-job.ts) and by the admin consistency and size tests.
  */
 import type { PetBox } from '@/lib/customise/describe-pet';
 
@@ -35,9 +35,14 @@ export async function cropPetPhoto(base64: string, box: PetBox | undefined | nul
   if (!box) return base64;
   try {
     const sharp = (await import('sharp')).default;
-    const { data, info } = await sharp(Buffer.from(base64, 'base64')).rotate().toBuffer({ resolveWithObject: true });
+    const input = Buffer.from(base64, 'base64');
+    // The box was worked out on the raw bytes. A photo that needs turning (EXIF orientation 2 to 8) would be cropped in the
+    // wrong place, so it is sent whole.
+    const meta = await sharp(input).metadata();
+    if ((meta.orientation ?? 1) > 1) return base64;
+    const { data, info } = await sharp(input).toBuffer({ resolveWithObject: true });
     const region = paddedBox(box, info.width, info.height);
-    const out = await sharp(data).extract(region).jpeg({ quality: 92 }).toBuffer();
+    const out = await sharp(data).extract(region).flatten({ background: '#ffffff' }).jpeg({ quality: 92 }).toBuffer();
     return out.toString('base64');
   } catch {
     return base64;

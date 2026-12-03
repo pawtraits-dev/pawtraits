@@ -15,7 +15,9 @@ const ok = (name: string, cond: unknown) => { n++; assert.ok(cond, name); };
   const { poseWordsOf, GENERIC_POSE_WORDS } = await import('../lib/customise/empty-scene');
   const { LIKENESS_QUESTION } = await import('../lib/customise/describe-pet');
   const { buildPaintingPrompt, buildLikenessPrompt, parsePaintingPromptVersion, sameBreedName, IGNORE_ORIGINAL_ANIMAL } = await import('../lib/customise/painting');
-  const { pickReference } = await import('../lib/customise/original-reference');
+  const { pickReference, isBreedCoatKey } = await import('../lib/customise/original-reference');
+  const { cropPetPhoto } = await import('../lib/customise/pet-crop');
+  const sharp = (await import('sharp')).default;
   const { buildLikenessCropPrompt } = await import('../lib/customise/painting');
   const { SETTING_DEFAULTS, validateSetting } = await import('../lib/app-settings');
   const { kitLettering } = await import('../lib/collections/sports-teams');
@@ -137,12 +139,40 @@ const ok = (name: string, cond: unknown) => { n++; assert.ok(cond, name); };
   ok('multi: classic equals likeness minus the additions', mLike.length > mClassic.length);
 
   // reference choice
-  const refA = pickReference({ designId: 'd1', variationOf: 'o1', originalPublicId: 'pawtraits/o1' });
+  const refA = pickReference({ designId: 'd1', variationOf: 'o1', originalPublicId: 'pawtraits/o1', variationKey: 'b:x', designFormatId: 'f1', originalFormatId: 'f1' });
   ok('reference: the original when there is one with a picture', refA.id === 'o1' && refA.original && refA.publicId === 'pawtraits/o1');
   const refB = pickReference({ designId: 'd1', variationOf: null, originalPublicId: null });
   ok('reference: no variation_of means the design', refB.id === 'd1' && !refB.original && refB.publicId === null && pickReference({ designId: 'd1' }).id === 'd1');
   const refC = pickReference({ designId: 'd1', variationOf: 'o1', originalPublicId: null });
   ok('reference: an original row without a picture falls back to the design', refC.id === 'd1' && !refC.original && pickReference({ designId: 'd1', variationOf: 'o1', originalPublicId: '' }).id === 'd1');
+
+  // which versions use the original: breed and coat versions of the same shape only
+  const base = { designId: 'd1', variationOf: 'o1', originalPublicId: 'pawtraits/o1', designFormatId: 'f1', originalFormatId: 'f1' };
+  const uses = (key: string | null | undefined, extra: object = {}) => pickReference({ ...base, variationKey: key, ...extra }).original;
+  ok('reference: breed key uses the original', uses('b:123'));
+  ok('reference: breed+coat key uses the original', uses('b:123|c:456'));
+  ok('reference: outfit key uses the design', !uses('o:9'));
+  ok('reference: breed+coat+outfit key uses the design', !uses('b:1|c:2|o:3'));
+  ok('reference: format key uses the design', !uses('f:7') && !uses('b:1|f:7'));
+  ok('reference: team-kit version (no key) uses the design', !uses(undefined) && !uses(''));
+  ok('reference: null key uses the design', !uses(null));
+  ok('reference: format mismatch uses the design', !uses('b:1|c:2', { originalFormatId: 'f2' }));
+  ok('reference: missing format ids use the design', !uses('b:1', { designFormatId: null, originalFormatId: null }));
+  ok('reference: multi-animal (no prefix of its own, key not b:/c:) uses the design', !uses('m:2') && !uses('multi'));
+  ok('reference: key parts', isBreedCoatKey('b:1|c:2') && !isBreedCoatKey('b:') && !isBreedCoatKey('b:1|') && !isBreedCoatKey(null));
+
+  // crop: orientation and transparency
+  const box = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
+  const plain = await sharp({ create: { width: 600, height: 400, channels: 3, background: '#336699' } }).jpeg().toBuffer();
+  const croppedPlain = await cropPetPhoto(plain.toString('base64'), box);
+  const cm = await sharp(Buffer.from(croppedPlain, 'base64')).metadata();
+  ok('crop: a normal photo is cropped', croppedPlain !== plain.toString('base64') && (cm.width ?? 0) < 600 && cm.format === 'jpeg');
+  const rotated = await sharp({ create: { width: 600, height: 400, channels: 3, background: '#336699' } }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  ok('crop: orientation 6 is returned whole', (await sharp(rotated).metadata()).orientation === 6 && await cropPetPhoto(rotated.toString('base64'), box) === rotated.toString('base64'));
+  const clear = await sharp({ create: { width: 600, height: 400, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toBuffer();
+  const clearOut = await cropPetPhoto(clear.toString('base64'), box);
+  const px = await sharp(Buffer.from(clearOut, 'base64')).raw().toBuffer({ resolveWithObject: true });
+  ok('crop: a transparent PNG becomes white, not black', px.info.channels === 3 && px.data[0] > 250 && px.data[1] > 250 && px.data[2] > 250);
 
   // live single-pet crop prompt
   const liveIn = { variationPromptTemplate: tmpl, aspectRatio: '2:3', designBreedName: 'Springer Spaniel', customerBreedName: 'Springer Spaniel', likeness };

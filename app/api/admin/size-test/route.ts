@@ -6,7 +6,7 @@ import { getSetting } from '@/lib/app-settings';
 import { describePetForPainting } from '@/lib/customise/describe-pet';
 import { parsePaintingPromptVersion, buildPaintingPrompt, buildLikenessCropPrompt, paintingRequest, imageFrom, sniffImageType, CUSTOMER_PREVIEW_SIZE } from '@/lib/customise/painting';
 import { cropPetPhoto } from '@/lib/customise/pet-crop';
-import { pickReference, readOriginalReference, originalReferenceUrl } from '@/lib/customise/original-reference';
+import { originalReferenceFor } from '@/lib/customise/original-reference';
 import { renderPrintMaster } from '@/lib/print/print-master';
 import { generateWithUsage, geminiTokens } from '@/lib/ai/usage';
 import { costOf } from '@/lib/ai/prices';
@@ -101,9 +101,8 @@ export async function POST(request: NextRequest) {
     let referenceData = catalogImageData, referenceMime: string | undefined, petData = petImageData, petMimes: string[] | undefined, cropped = false;
     if (promptVersion === 'likeness' && petUrls.length === 1) {
       try {
-        const found = await readOriginalReference(supabase, d.id);
-        const pick = pickReference({ designId: d.id, variationOf: found.variationOf, originalPublicId: found.originalPublicId });
-        if (pick.original && pick.publicId) { referenceData = await fetchBase64(originalReferenceUrl(pick.publicId)); referenceMime = 'image/jpeg'; }
+        const ref = await originalReferenceFor(supabase, d.id);
+        if (ref) { referenceData = await fetchBase64(ref.url); referenceMime = 'image/jpeg'; }
       } catch { /* keep the catalogue picture */ }
       if (likeness?.box) {
         const c = await cropPetPhoto(petImageData[0], likeness.box);

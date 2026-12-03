@@ -5,6 +5,8 @@ import { requireAdmin, serviceClient } from '@/lib/qr/server';
 import { buildPaintingPrompt, buildLikenessExperimentPrompt, paintingRequest, imageFrom, CUSTOMER_PREVIEW_SIZE, parsePaintingPromptVersion, sniffImageType, type LikenessExperimentKind } from '@/lib/customise/painting';
 import { cropPetPhoto, blurredPoseGuide } from '@/lib/customise/pet-crop';
 import { emptySceneOf, cachedEmptyScene, poseWordsOf } from '@/lib/customise/empty-scene';
+import { originalReferenceFor } from '@/lib/customise/original-reference';
+import { cleanPictureId } from '@/lib/captions/server';
 import { subjectsOf } from '@/lib/catalog/slots-server';
 import { describePetForPainting } from '@/lib/customise/describe-pet';
 import { getSetting } from '@/lib/app-settings';
@@ -184,25 +186,20 @@ export async function POST(request: NextRequest) {
       petUrl = up.secure_url;
     }
 
+    // The clean picture (no frame, words or plate), as customers' previews use it
+    const cleanId = (await cleanPictureId(supabase as any, d.id, d.cloudinary_public_id).catch(() => null)) ?? d.cloudinary_public_id;
     const designUrls: Record<string, string> = {
       live: d.public_url,
       // The design's original, no watermark, 1024 px wide
-      clean: cloudinary.url(d.cloudinary_public_id, { width: 1024, crop: 'limit', format: 'jpg', quality: 90, secure: true }),
+      clean: cloudinary.url(cleanId, { width: 1024, crop: 'limit', format: 'jpg', quality: 90, secure: true }),
     };
-    // The original upload this design was made from (a breed version's variation_of); the design itself when it is the original.
-    // Read on its own so a missing column never breaks the test.
+    // The original upload this design was made from, by the same rule as live previews (breed / coat versions of the same shape,
+    // clean picture); the design itself otherwise. Read on its own so a missing column never breaks the test.
     let originalId: string = d.id;
     if (keys.some((k) => variantOf(k).design === 'original')) {
-      const { data: v } = await supabase.from('image_catalog').select('variation_of').eq('id', d.id).maybeSingle();
-      const ofId = (v as any)?.variation_of as string | undefined;
-      if (ofId) {
-        const { data: orig } = await supabase.from('image_catalog').select('id, cloudinary_public_id').eq('id', ofId).maybeSingle();
-        if ((orig as any)?.cloudinary_public_id) {
-          originalId = (orig as any).id;
-          designUrls.original = cloudinary.url((orig as any).cloudinary_public_id, { width: 1024, crop: 'limit', format: 'jpg', quality: 90, secure: true });
-        }
-      }
-      designUrls.original ??= designUrls.clean; // already the original
+      const ref = await originalReferenceFor(supabase, d.id);
+      if (ref) { originalId = ref.id; designUrls.original = ref.url; }
+      designUrls.original ??= designUrls.clean; // the design is its own reference
     }
     // The empty scene and the pose guide are made from the clean design
     const needed = new Set<'live' | 'clean' | 'original'>(keys.map((k) => variantOf(k).design).filter((x): x is 'live' | 'clean' | 'original' => x !== 'empty'));
@@ -268,7 +265,7 @@ export async function POST(request: NextRequest) {
           } else { pets = [cropB64]; mimes = [cropMime]; }
         }
         const req = {
-          ...paintingRequest({ prompt: (key === 'live' && !cropped ? prompts.live : prompts[v.prompt])!, catalogImageData: designB64[v.design], petImageData: pets, aspectRatio, imageSize: CUSTOMER_PREVIEW_SIZE, petMimeTypes: mimes, catalogMimeType: v.design === 'empty' ? sniffImageType(Buffer.from(designB64.empty, 'base64')) : undefined }),
+          ...paintingRequest({ prompt: (key === 'live' && !cropped ? prompts.live : prompts[v.prompt])!, catalogImageData: designB64[v.design], petImageData: pets, aspectRatio, imageSize: CUSTOMER_PREVIEW_SIZE, petMimeTypes: mimes, catalogMimeType: sniffImageType(Buffer.from(designB64[v.design], 'base64')) }),
           model: v.model,
         };
         const response = await generateWithUsage(ai, { feature: 'consistency-test', imageId: d.id, meta: { testId, variant: key, repeat: r + 1, petUrl, designUrl: designUrls[v.design], ...(v.design === 'original' ? { originalId } : {}), aspectRatio: aspectRatio ?? null, ...extras(v) } }, req);

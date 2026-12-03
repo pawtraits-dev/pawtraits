@@ -27,7 +27,9 @@ import { generateWithUsage, type AiFeature } from '@/lib/ai/usage';
 import { buildPaintingPrompt, buildLikenessCropPrompt, paintingRequest, imageFrom, sniffImageType, parsePaintingPromptVersion, type PaintingPromptVersion } from '@/lib/customise/painting';
 import { describePetForPainting, readStoredLikeness, type PetLikeness } from '@/lib/customise/describe-pet';
 import { cropPetPhoto } from '@/lib/customise/pet-crop';
-import { pickReference, readOriginalReference, originalReferenceUrl } from '@/lib/customise/original-reference';
+import { originalReferenceFor } from '@/lib/customise/original-reference';
+
+const ORIGINAL_REFERENCE_TIMEOUT_MS = 7000;
 import { getSetting } from '@/lib/app-settings';
 import { sendMetaEvent } from '@/lib/tracking/meta-capi';
 import type { MetaClient } from '@/lib/tracking/meta-request';
@@ -189,13 +191,17 @@ export async function generateCustomImage(job: GenerateJob): Promise<void> {
     // One pet, likeness first: the reference is the ORIGINAL upload the chosen design was made from (the breed version's
     // variation_of), read and fetched alongside the pet photo. Any failure = the chosen design, as before. Never throws.
     const likenessSingle = promptVersion === 'likeness' && petImageUrls.length === 1;
-    const originalPromise: Promise<{ id: string; image: ImageInput } | null> = likenessSingle
-      ? (async () => {
-          const found = await readOriginalReference(supabase, job.catalogImageId);
-          const pick = pickReference({ designId: job.catalogImageId, variationOf: found.variationOf, originalPublicId: found.originalPublicId });
-          if (!pick.original || !pick.publicId) return null;
-          return { id: pick.id, image: await designReference(originalReferenceUrl(pick.publicId)) };
-        })().catch(() => null)
+    // The CUSTOMER_DESIGN_IMAGE=watermarked switch does not apply here: the original is always the clean picture.
+    // Never waits longer than 7 s: the chosen design is used instead.
+    const originalPromise: Promise<{ id: string; url: string; image: ImageInput } | null> = likenessSingle
+      ? Promise.race([
+          (async () => {
+            const ref = await originalReferenceFor(supabase, job.catalogImageId);
+            if (!ref) return null;
+            return { id: ref.id, url: ref.url, image: await designReference(ref.url) };
+          })().catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), ORIGINAL_REFERENCE_TIMEOUT_MS)),
+        ])
       : Promise.resolve(null);
 
     const [design, pets] = await Promise.all([job.designRef, Promise.all(petFetches)]);
@@ -411,6 +417,7 @@ export async function generateCustomImage(job: GenerateJob): Promise<void> {
         generation_metadata: {
           catalog_image_url: job.catalogImageUrl,
           pet_image_urls: petImageUrls,
+          reference_image_url: original?.url ?? job.catalogImageUrl,  // the picture sent to Gemini as the reference
           reference_image_id: original?.id ?? job.catalogImageId,  // the design's original upload (likeness, one pet) or the chosen design
           pet_cropped: petCropped,
           likeness_used: !!likeness,
