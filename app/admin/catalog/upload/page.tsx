@@ -17,6 +17,7 @@ import { CompositionAnalysisPanel } from '@/components/admin/CompositionAnalysis
 import { PreviewVariationPanel } from '@/components/admin/PreviewVariationPanel';
 import { VariationPromptBuilder } from '@/lib/variation-prompt-builder';
 import { nearestAllowedRatio } from '@/lib/print/print-geometry';
+import { fileForSaving } from '@/lib/catalog/upload-files';
 
 interface SubjectIdentification {
   subjectOrder: number;
@@ -429,8 +430,9 @@ export default function CatalogUploadPage() {
     try {
       console.log('📤 Saving catalog entry to API...');
 
-      // Use the compressed file from analysis (already under 4MB)
-      const fileToSend = compressedFile || selectedFile;
+      // Save at full resolution (up to 4,096 px, under 4 MB). The small file made for the analysis
+      // (1,024 px) must never be saved: it printed Small at about 115 dpi.
+      const fileToSend = await fileForSaving(selectedFile);
 
       console.log('📦 File info being sent:', {
         name: selectedFile.name,
@@ -438,7 +440,7 @@ export default function CatalogUploadPage() {
         originalSizeMB: (selectedFile.size / (1024 * 1024)).toFixed(2) + 'MB',
         compressedSize: fileToSend.size,
         compressedSizeMB: (fileToSend.size / (1024 * 1024)).toFixed(2) + 'MB',
-        usingCompressed: !!compressedFile
+        usingCompressed: fileToSend !== selectedFile
       });
 
       if (fileToSend.size > 4 * 1024 * 1024) {
