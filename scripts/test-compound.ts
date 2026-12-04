@@ -18,7 +18,7 @@ const fake: TextMeasurer = {
 const list = (key: string, options: string[]): ChoiceList => ({ key, label: key, options, maxLength: 40 });
 const LISTS: ChoiceList[] = [
   list('charges', ['SNACK THIEF', 'SOFA HOG', 'SOCK BANDIT']),
-  list('rewards', ['ONE BISCUIT', 'TWO BISCUITS', '$5 & A BELLY RUB', 'NO QUESTIONS ASKED']),
+  list('rewards', ['ONE BISCUIT', 'TWO BISCUITS', 'NO QUESTIONS ASKED']),
   list('headlines', ['{name} TERRORISES LOCAL SQUIRRELS', '{name} DENIES ALL KNOWLEDGE OF MISSING SAUSAGES']),
 ];
 const starter = (key: string): TemplateDefinition => clone(STARTER_TEMPLATES.find(t => t.key === key)!.definition);

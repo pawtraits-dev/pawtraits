@@ -153,7 +153,7 @@ async function golden() {
     { name: 'wanted_single_2x3.png', spec: single, target: T('2:3', 1792, 2688) },
     { name: 'wanted_single_3x4.png', spec: single, target: T('3:4', 2016, 2688) },
     { name: 'wanted_pair_2x3.png', spec: spec('wanted-pair', { name_1: 'DAISY', name_2: 'BISCUIT', charge: 'SNACK THIEF', reward: 'TWO BISCUITS' }, [terrier, spaniel], paper), target: T('2:3', 1792, 2688) },
-    { name: 'wanted_pair_3x4.png', spec: spec('wanted-pair', { name_1: 'DAISY', name_2: 'SIR WIGGLESWORTH', charge: 'SOCK BANDIT', reward: '$5 & A BELLY RUB' }, [terrier, spaniel], paper), target: T('3:4', 2016, 2688) },
+    { name: 'wanted_pair_3x4.png', spec: spec('wanted-pair', { name_1: 'DAISY', name_2: 'SIR WIGGLESWORTH', charge: 'SOCK BANDIT', reward: 'NO QUESTIONS ASKED' }, [terrier, spaniel], paper), target: T('3:4', 2016, 2688) },
   ];
 
   const results: Record<string, { canvas: Canvas; layout: LayoutResult; images: RenderImages; ms: number }> = {};

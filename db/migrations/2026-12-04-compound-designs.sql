@@ -66,7 +66,7 @@ GRANT ALL ON public.compound_templates, public.compound_template_versions, publi
 
 INSERT INTO public.compound_choice_lists (key, label, options, max_length) VALUES
   ('charges', 'Charges', '["SNACK THIEF", "SOFA HOG", "SOCK BANDIT"]'::jsonb, 14),
-  ('rewards', 'Rewards', '["ONE BISCUIT", "TWO BISCUITS", "$5 & A BELLY RUB", "NO QUESTIONS ASKED"]'::jsonb, 20)
+  ('rewards', 'Rewards', '["ONE BISCUIT", "TWO BISCUITS", "NO QUESTIONS ASKED"]'::jsonb, 20)
 ON CONFLICT (key) DO NOTHING;
 
 COMMIT;
