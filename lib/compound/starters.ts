@@ -44,7 +44,9 @@ const MUGSHOT: TemplateDefinition = {
     { key: 'name_1', kind: 'name', label: 'Your pet’s name', maxLength: 16, slot: 'pet1' },
     { key: 'charge', kind: 'choice', label: 'The charge', list: 'charges' },
   ],
-  layouts: { '2:3': mugshotLayout, '3:4': {} },
+  // 3:4 shows more of the board's lower edge: a short charge at full size ends at ~0.936 of the height, so the bottom
+  // safe margin is 5% there (brief 03, golden renders with the real fonts)
+  layouts: { '2:3': mugshotLayout, '3:4': { safe: { bottom: 0.05 } } },
 };
 
 const wantedText = (id: string, content: string, rest: Partial<TextItem>): TextItem => ({
