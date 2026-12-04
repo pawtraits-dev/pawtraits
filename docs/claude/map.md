@@ -157,6 +157,16 @@ Pawcasso paints a kept pet photo into new designs and emails the offer in rounds
 - **Migration(s):** `db/migrations/2026-11-16-preview-offers.sql`, `db/migrations/2026-11-16-offers-campaigns.sql`
 - **Watch out:** nothing happens while `offers_enabled` is off (the default). Every send is gated by `canEmail(..., 'offers')` and re-checked immediately before sending. The past-buyers notice is only ever sent by the admin pressing the button, never by the cron. `MISSING` in `lib/offers/settings.ts` detects an unrun migration.
 
+## Compound designs (templates with chosen words)
+Templates that combine painted pet pictures with words the customer chooses (Mugshot, Wanted poster). Built so far: data, types, switch, tolerant loaders, layout engine and the server renderer (not yet called by any page or route).
+- **Logic:** `lib/compound/types.ts`, `lib/compound/read.ts`, `lib/compound/server.ts`, `lib/compound/values.ts`, `lib/compound/patch.ts`, `lib/compound/definition.ts`, `lib/compound/layout.ts` (text measurer passed in), `lib/compound/spec.ts`, `lib/compound/starters.ts`
+- **Renderer (server, node-canvas):** `lib/compound/render-server.ts` (`nodeMeasurer`, `drawLayout`, `renderToCanvas`, `loadSpecImages`, `encodeCanvas`), `lib/compound/raster.ts` (pure pixel effects and ink textures), `lib/compound/store.ts` (`renderAndUpload` to Cloudinary), fonts `lib/compound/fonts.ts`, `lib/compound/fonts-server.ts`, files in `lib/fonts/compound/` (licences in `LICENCES.md`)
+- **Tables:** `compound_templates`, `compound_template_versions`, `compound_choice_lists`, `image_catalog` (`compound`), `order_items` (`render_spec`)
+- **Settings:** `compound_designs_enabled`
+- **Tests:** `scripts/test-compound-data.ts`, `scripts/test-compound.ts`, `scripts/test-compound-render.ts` (needs `COMPOUND_FIXTURES` pointing at the owner's source pictures for the golden renders; writes `/tmp/compound-golden`)
+- **Migration(s):** `db/migrations/2026-12-04-compound-designs.sql`
+- **Watch out:** Off until `compound_designs_enabled` is on and a template is live. Reads of the new tables and columns go through `isCompoundMissing` so nothing breaks before the migration is run. Compound designs carry the `compound-design` tag. Ink grain is hash noise keyed to canvas pixels (scaled above 2688 px tall), so previews and prints match; a print render with bleed takes about 3 s and 450 MB.
+
 ## Audiences and Popularity (admin reports)
 Audiences lists buyers, preview emailers and stall scanners (with a Meta customer-list download); Popularity ranks designs by scans, previews and sales.
 - **Pages:** `app/admin/audiences/page.tsx`, `app/admin/popularity/page.tsx`
