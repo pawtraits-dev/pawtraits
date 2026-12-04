@@ -23,6 +23,7 @@ import { readFrameOverlay } from '@/lib/frames/frame';
 import { readCaptionOverlay } from '@/lib/captions/caption';
 import { readWords } from '@/lib/picture-words';
 import { readKit } from '@/lib/collections/kit-lettering';
+import { isCompoundTagged } from '@/lib/compound/read';
 import { designTitle } from '@/lib/marketing/audiences';
 import { OFFER_PICTURES } from './settings';
 
@@ -45,6 +46,7 @@ export interface DesignRow {
   wraparound: boolean;         // 2:1, a mug design
   hasPicture: boolean;
   customerMade: boolean;
+  compound: boolean;           // Mugshot / Wanted poster: made by the words renderer, never repainted
 }
 
 /** A paid print line: the design bought, and the breed of the buyer's pet when the line came from a customised portrait */
@@ -78,7 +80,7 @@ export function rootOf(id: string, byId: Map<string, DesignRow>): string {
 
 /** Is this a design we would paint a pet into for an offer (before looking at the person)? */
 export function plainPortrait(d: DesignRow): boolean {
-  return d.isPublic && d.listed && d.hasPicture && !d.customerMade && !d.framed && !d.caption && !d.words && !d.kit && !d.multiPet && !d.wraparound;
+  return d.isPublic && d.listed && d.hasPicture && !d.customerMade && !d.framed && !d.caption && !d.words && !d.kit && !d.multiPet && !d.wraparound && !d.compound;
 }
 
 /** All eligible designs for this person, best first (the caller takes the first few; "paint a different one" takes the next) */
@@ -137,7 +139,7 @@ export function rankDesigns(input: RankInput): Pick[] {
  * publicly, a plain single-pet picture (no caption plate, words, kit or mug shape). The zodiac card is the ONE framed design an offer may contain.
  */
 export function cardCandidate(d: DesignRow): boolean {
-  return d.isPublic && d.listed && d.hasPicture && !d.customerMade && !d.caption && !d.words && !d.kit && !d.multiPet && !d.wraparound;
+  return d.isPublic && d.listed && d.hasPicture && !d.customerMade && !d.caption && !d.words && !d.kit && !d.multiPet && !d.wraparound && !d.compound;
 }
 
 /**
@@ -222,6 +224,7 @@ export async function loadDesigns(supabase: SupabaseClient, onlyIds?: string[]):
       words: !!readWords(r.text_overlay)?.clean_public_id, kit: !!readKit(r.kit_personalisation),
       multiPet: r.is_multi_subject === true || (Array.isArray(r.subjects) && r.subjects.length > 1),
       wraparound: ratio === '2:1' || (w > 0 && h > 0 && w / h >= 1.9), hasPicture: !!r.cloudinary_public_id, customerMade: r.is_customer_generated === true,
+      compound: isCompoundTagged(r),
     } as DesignRow;
   });
 }

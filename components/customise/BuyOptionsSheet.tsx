@@ -40,6 +40,8 @@ export interface BuyTarget {
   frame?: { thumbs: Partial<Record<'2:3' | '3:4', string>> | null } | null;
   /** Where the design's print crops sit (lib/print/print-crop.ts); null = centre */
   printCrop?: CropPosition | null;
+  /** A compound design (Mugshot, Wanted poster): prints and downloads only; each print size shows its own laid-out picture */
+  compound?: { thumbs: Partial<Record<'2:3' | '3:4', string>> | null } | null;
 }
 
 export interface StallOfferView {
@@ -109,14 +111,14 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
       .then(async r => { const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Could not load prices'); return d.products as ProductRow[]; })
       .then(all => {
         // A framed card is a print or a download, never a mug or phone case (lib/frames/rules.ts)
-        const rows = target.frame ? all.filter(framedProductAllowed) : target.physicalOnly ? all.filter(p => p.product_type !== 'digital_download') : all;
+        const rows = target.frame || target.compound ? all.filter(framedProductAllowed) : target.physicalOnly ? all.filter(p => p.product_type !== 'digital_download') : all;
         setProducts(rows);
         if (!touched.current) setSelected(new Set(defaultSelection({
           rows, stallAvailable, kind: target.kind, frame: !!target.frame, physicalOnly: !!target.physicalOnly, inline, scannedSize,
         })));
       })
       .catch(e => setLoadError(e.message));
-  }, [open, products, target.formatId, target.kind, target.physicalOnly, target.frame, stallAvailable]);
+  }, [open, products, target.formatId, target.kind, target.physicalOnly, target.frame, target.compound, stallAvailable]);
 
   // The stall offer arrives from its own request, usually after the prices have loaded and been given
   // their default (the same-size print). The print in the customer's hand must win as soon as it is known.
@@ -124,6 +126,8 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
     if (stallAvailable && !touched.current) setSelected(new Set([STALL_OPTION]));
   }, [stallAvailable]);
 
+  // The frame or compound thumbnails that give each print size its own shape
+  const shaped = target.frame ?? target.compound;
   const digital = (products ?? []).filter(p => p.product_type === 'digital_download');
   const stallLayout = inline && stallAvailable && !!stallSlots;
   // Made to order: when the print in hand is shown, its own size in foamex is not offered again
@@ -232,8 +236,8 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
   // A size's thumbnail: the picture cut to its shape; for a framed card, the frame fitted to that shape
   const thumbFor = (p: ProductRow) => {
     const size = printSizeFor(p.width_cm!, p.height_cm!, orientation!);
-    const shape = target.frame ? framedPrintShape(size) : null;
-    const framedSrc = shape ? target.frame?.thumbs?.[shape] : null;
+    const shape = shaped ? framedPrintShape(size) : null;
+    const framedSrc = shape ? shaped?.thumbs?.[shape] : null;
     return <ShapeThumb src={framedSrc || target.imageUrl} {...size} fitted={!!framedSrc} position={target.printCrop} />;
   };
 
@@ -329,7 +333,7 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
                     subtitle={anyPrintSelected ? 'Comes free with the print you’ve chosen' : 'High-resolution Pawtrait · instant · perfect for phones and socials'}
                     price={anyPrintSelected ? 'Free' : gbp(pence(p.pricing))}
                     wasPrice={anyPrintSelected ? gbp(pence(p.pricing)) : undefined}
-                    thumb={target.frame ? <ShapeThumb src={target.frame.thumbs?.['2:3'] || target.imageUrl} widthMm={200} heightMm={300} fitted={!!target.frame.thumbs?.['2:3']} position={target.printCrop} /> : undefined} />
+                    thumb={shaped ? <ShapeThumb src={shaped.thumbs?.['2:3'] || target.imageUrl} widthMm={200} heightMm={300} fitted={!!shaped.thumbs?.['2:3']} position={target.printCrop} /> : undefined} />
                 ))}
               </div>
             </section>

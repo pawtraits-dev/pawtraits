@@ -6,6 +6,8 @@ import { watermarkTiles } from '@/lib/watermark';
 import { customFrameCard, designCard, ensureFrameAssets, frameShapeUrls } from '@/lib/frames/server';
 import { frameState } from '@/lib/frames/switch';
 import { FRAME_MAX } from '@/lib/frames/frame';
+import { readCompoundStored } from '@/lib/compound/read';
+import { compoundView } from '@/lib/compound/customer';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,6 +47,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     let frame: { thumbs: Record<string, string> } | null = null;
     // Whether they can choose with or without the frame, and which they have now
     let frameChoice: { state: 'on' | 'off'; petName: string | null; nameMax: number } | null = null;
+    // Compound design (Mugshot, Wanted poster): the words they can still change, and a small picture of each shape
+    let compound: ReturnType<typeof compoundView> = null;
     if (customImage.status === 'complete') {
       const { data: gm } = await serviceClient().from('customer_custom_images').select('generation_metadata').eq('id', id).maybeSingle();
       const card = customFrameCard((gm as any)?.generation_metadata);
@@ -54,6 +58,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         frame = { thumbs: frameShapeUrls(base, card, 240) };
       }
       const meta = (gm as any)?.generation_metadata;
+      if (readCompoundStored(meta?.compound)) {
+        const { data: lines } = await serviceClient().from('order_items').select('id').eq('image_id', id).limit(1);
+        compound = compoundView(meta, (lines ?? []).length > 0);
+      }
       const st = frameState(meta);
       if (st) frameChoice = { state: st, petName: meta?.frame?.pet_name ?? meta?.frame_off?.pet_name ?? null, nameMax: FRAME_MAX.pet };
       else if (customImage.catalog_image_id && (await designCard(serviceClient() as any, customImage.catalog_image_id).catch(() => null))) {
@@ -70,7 +78,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         purchased = !!paid?.length;
       }
     }
-    return NextResponse.json({ ...safe, mugMockups, frame, frameChoice, purchased }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ ...safe, mugMockups, frame, frameChoice, purchased, compound }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('custom-image GET failed', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

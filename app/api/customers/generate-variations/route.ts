@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { isCompoundDesignId } from '@/lib/compound/customer';
 import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { cookies } from 'next/headers';
 import { GeminiVariationService } from '@/lib/gemini-variation-service';
@@ -105,6 +106,19 @@ export async function POST(request: NextRequest) {
 
     if (!originalImageData || !originalPrompt) {
       return NextResponse.json({ error: 'Missing required data' }, { status: 400 });
+    }
+
+    // Compound pictures (Mugshot, Wanted poster) are drawn by the words renderer, never repainted as an ordinary design
+    if (typeof originalImageId === 'string' && originalImageId) {
+      const compoundCatalog = await isCompoundDesignId(supabaseAdmin, originalImageId);
+      let compoundCustom = false;
+      if (!compoundCatalog) {
+        const { data: mine } = await supabaseAdmin.from('customer_custom_images').select('generation_metadata').eq('id', originalImageId).maybeSingle();
+        compoundCustom = !!(mine as any)?.generation_metadata?.compound;
+      }
+      if (compoundCatalog || compoundCustom) {
+        return NextResponse.json({ error: 'This picture can’t be changed that way.' }, { status: 400 });
+      }
     }
 
     // Validate image size

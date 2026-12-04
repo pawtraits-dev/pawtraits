@@ -1,6 +1,6 @@
 // Run: NEXT_PUBLIC_SUPABASE_URL=https://x.supabase.co NEXT_PUBLIC_SUPABASE_ANON_KEY=x SUPABASE_SERVICE_ROLE_KEY=x CLOUDINARY_CLOUD_NAME=x CLOUDINARY_API_KEY=x CLOUDINARY_API_SECRET=x NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME=x npx tsx scripts/test-offers.ts   (no network, no database)
 import { audienceOf, buildAudience, buyerReady, campaignAudience, campaignDue, dueFor, dueNow, hasEnoughPictures, noticeAudience, round1Due, round2Due, stillAllowed, stillAllowedBuyer, type PersonFacts, type RequestFacts } from '../lib/offers/eligibility';
-import { pickZodiacCard, plainPortrait, rankDesigns, rootOf, suitableCount, zodiacOfferPicks, type DesignRow, type RankInput } from '../lib/offers/select-designs';
+import { cardCandidate, pickZodiacCard, plainPortrait, rankDesigns, rootOf, suitableCount, zodiacOfferPicks, type DesignRow, type RankInput } from '../lib/offers/select-designs';
 import { MIN_BIRTHDAY_LEAD_DAYS, birthdayDue, birthdayFromDate, birthdayIn, cleanBirthday, eventPassed, nextBirthday, offerLabel, nextSignStart, pickAutomatic, signOfBirthday, signOfRound, utcDay, zodiacDue } from '../lib/offers/dates';
 import { chooseBuyerPhoto, cloudinaryIdFromUrl } from '../lib/offers/photo';
 import { birthdayAskUrl, birthdayFromForm, signBirthdayToken, verifyBirthdayToken } from '../lib/offers/birthday';
@@ -86,7 +86,7 @@ ok('at least 2 good pictures', !hasEnoughPictures(0) && !hasEnoughPictures(1) &&
 // ---- ranking
 const D = (id: string, over: Partial<DesignRow> = {}): DesignRow => ({
   id, variationOf: null, isOriginal: true, title: `Design ${id}`, animal: 'dog', isPublic: true, listed: true, framed: false, caption: false, words: false, kit: false,
-  multiPet: false, wraparound: false, hasPicture: true, customerMade: false, ...over,
+  multiPet: false, wraparound: false, hasPicture: true, customerMade: false, compound: false, ...over,
 });
 const input = (over: Partial<RankInput> = {}): RankInput => ({
   designs: [D('a'), D('b'), D('c'), D('d'), D('e'), D('f')], sales: [], previews: [], petBreedId: 'lab', petBreedName: 'Labrador', petAnimal: 'dog', excludeDesignIds: [], ...over,
@@ -110,8 +110,9 @@ ok('a design already previewed is left out, and so is its whole family (by origi
   && ids(rankDesigns(input({ designs: rows, sales: sales('o1', 'o2', 'o3'), excludeDesignIds: ['v1'] }))) === 'o2,o3');
 ok('framed card designs are left out', ids(rankDesigns(input({ designs: [D('a', { framed: true }), D('b')], sales: sales('a', 'b') }))) === 'b');
 ok('anything that is not a plain portrait is left out (caption plate, words, kit, several pets, mug, customer-made, hidden, link-only, no picture)',
-  ['caption', 'words', 'kit', 'multiPet', 'wraparound', 'customerMade'].every(k => ids(rankDesigns(input({ designs: [D('a', { [k]: true } as any), D('b')], sales: sales('a', 'b') }))) === 'b')
+  ['caption', 'words', 'kit', 'multiPet', 'wraparound', 'customerMade', 'compound'].every(k => ids(rankDesigns(input({ designs: [D('a', { [k]: true } as any), D('b')], sales: sales('a', 'b') }))) === 'b')
   && ids(rankDesigns(input({ designs: [D('a', { isPublic: false }), D('b', { listed: false }), D('c', { hasPicture: false }), D('d')], sales: sales('a', 'b', 'c', 'd') }))) === 'd');
+ok('cardCandidate: a compound design is never a card candidate', cardCandidate(D('a')) && !cardCandidate(D('a', { compound: true })));
 ok('plainPortrait', plainPortrait(D('a')) && !plainPortrait(D('a', { framed: true })));
 ok('the other animal is left out when the animal is known; kept when it is not', ids(rankDesigns(input({ designs: [D('a', { animal: 'cat' }), D('b', { animal: 'dog' }), D('c', { animal: null })], sales: sales('a', 'b', 'c') }))) === 'b,c'
   && ids(rankDesigns(input({ designs: [D('a', { animal: 'cat' }), D('b', { animal: 'dog' })], sales: sales('a', 'b'), petAnimal: null }))) === 'a,b'
