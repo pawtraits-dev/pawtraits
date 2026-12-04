@@ -71,6 +71,8 @@ export const SETTING_DEFAULTS = {
   referral_referrer_credit_pct: 10,
   /** How Pawcasso paints a customer's pet (Admin → Guest & Stall Settings): 'likeness' = the pet's own markings, colours and age come first; 'classic' = the prompt used before 3 Dec 2026. No row = 'likeness'. */
   painting_prompt_version: 'likeness' as 'likeness' | 'classic',
+  /** Compound designs (Admin → Compound designs): customers can make Mugshot / Wanted poster pictures. Off until switched on. */
+  compound_designs_enabled: false,
   royal_mail: { service_uk: '', service_europe: '', service_world: '', packaging_grams: 120, print_grams_per_100cm2: 25, large_letter_max_prints: 2 } as RoyalMailSettings,
 };
 export interface RoyalMailSettings {
@@ -235,6 +237,7 @@ export function validateSetting(key: string, value: unknown): string | null {
     case 'auto_tag_enabled':
     case 'team_switch_enabled':
     case 'social_include_previews':
+    case 'compound_designs_enabled':
       return typeof value === 'boolean' ? null : 'Must be true or false';
     case 'royal_mail': {
       const v = value as Record<string, unknown>;

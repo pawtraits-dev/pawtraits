@@ -157,6 +157,15 @@ Pawcasso paints a kept pet photo into new designs and emails the offer in rounds
 - **Migration(s):** `db/migrations/2026-11-16-preview-offers.sql`, `db/migrations/2026-11-16-offers-campaigns.sql`
 - **Watch out:** nothing happens while `offers_enabled` is off (the default). Every send is gated by `canEmail(..., 'offers')` and re-checked immediately before sending. The past-buyers notice is only ever sent by the admin pressing the button, never by the cron. `MISSING` in `lib/offers/settings.ts` detects an unrun migration.
 
+## Compound designs (templates with chosen words)
+Templates that combine painted pet pictures with words the customer chooses (Mugshot, Wanted poster). Foundation only so far: data, types, switch and tolerant loaders.
+- **Logic:** `lib/compound/types.ts`, `lib/compound/read.ts`, `lib/compound/server.ts`
+- **Tables:** `compound_templates`, `compound_template_versions`, `compound_choice_lists`, `image_catalog` (`compound`), `order_items` (`render_spec`)
+- **Settings:** `compound_designs_enabled`
+- **Tests:** `scripts/test-compound-data.ts`
+- **Migration(s):** `db/migrations/2026-12-04-compound-designs.sql`
+- **Watch out:** Off until `compound_designs_enabled` is on and a template is live. Reads of the new tables and columns go through `isCompoundMissing` so nothing breaks before the migration is run. Compound designs carry the `compound-design` tag.
+
 ## Audiences and Popularity (admin reports)
 Audiences lists buyers, preview emailers and stall scanners (with a Meta customer-list download); Popularity ranks designs by scans, previews and sales.
 - **Pages:** `app/admin/audiences/page.tsx`, `app/admin/popularity/page.tsx`
