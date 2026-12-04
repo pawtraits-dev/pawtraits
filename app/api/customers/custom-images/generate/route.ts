@@ -18,8 +18,15 @@ import { randomUUID } from 'crypto';
 import { metaClientFromRequest } from '@/lib/tracking/meta-request';
 import {
   PET_FOLDER, designOptions, generateCustomImage, lookupDesign, prepareDesign, storePetPhoto,
-  type PetUpload, type Timings,
+  type PetUpload, type PreparedDesign, type Timings,
 } from '@/lib/customise/generate-job';
+import { loadCompoundForGeneration, nameValuesInSlotOrder } from '@/lib/compound/customer';
+import { generateCompoundImage } from '@/lib/compound/generate';
+import { loadSlotSourcePictures } from '@/lib/compound/server';
+import { buildRenderSpec, customerFitMessage, fitProblems } from '@/lib/compound/spec';
+import { nodeMeasurer } from '@/lib/compound/render-server';
+import { validateValues } from '@/lib/compound/values';
+import { joinPetNames } from '@/lib/text/pet-names';
 
 // Generation continues after the response (via after()); give it room to finish.
 export const maxDuration = 300;
@@ -216,6 +223,36 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Compound designs (Mugshot, Wanted poster): checked and fitted before any upload or AI call. Ordinary designs: nothing changes.
+    const compound = await loadCompoundForGeneration(supabase, catalogImageId);
+    if (compound.status === 'unavailable') {
+      return NextResponse.json({ error: 'This design isn’t available just now.' }, { status: 404 });
+    }
+    let compoundValues: Record<string, string> = {};
+    if (compound.status === 'ok') {
+      let sent: Record<string, unknown> = {};
+      try { const parsed = JSON.parse(String(formData.get('compound') ?? '{}')); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) sent = parsed; } catch { /* bad or missing: {} */ }
+      const checked = validateValues(compound.definition, compound.lists, sent);
+      if (!checked.ok) return NextResponse.json({ error: Object.values(checked.errors)[0] }, { status: 400 });
+      compoundValues = checked.values;
+      const slotCount = compound.definition.slots.length;
+      if (petIds.length !== slotCount) {
+        return NextResponse.json({ error: slotCount > 1 ? 'Please add a photo for each pet.' : 'Please add a photo of your pet.' }, { status: 400 });
+      }
+      try {
+        const pictures = await loadSlotSourcePictures(supabase, compound.definition.slots, compound.design.slotSources);
+        const fitSpec = buildRenderSpec({
+          template: compound.template, versionId: compound.versionId, definition: compound.definition, designId: catalogImageId,
+          overrides: compound.design.overrides, values: compoundValues, slots: pictures,
+        });
+        const fit = customerFitMessage(fitProblems(fitSpec, nodeMeasurer), fitSpec);
+        if (fit) return NextResponse.json({ error: fit }, { status: 400 });
+      } catch (e) {
+        console.error('compound fit check failed', e instanceof Error ? e.message : 'error');
+        return NextResponse.json({ error: 'This design isn’t available just now.' }, { status: 404 });
+      }
+    }
+
     console.log('✅ Catalog image found:', {
       id: catalogImage.id,
       hasCloudinaryId: !!catalogImage.cloudinary_public_id,
@@ -247,7 +284,11 @@ export async function POST(request: NextRequest) {
       console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
     }
 
-    const { designKit, designWords, variationPromptTemplate, catalogImageUrl, designRef } = await prepareDesign(supabase, catalogImage, catalogImageId);
+    // A compound design is painted from its slot pictures instead, so its own picture is not fetched for Gemini
+    const prepared: PreparedDesign = compound.status === 'ok'
+      ? { designKit: null, designWords: null, variationPromptTemplate: undefined, catalogImageUrl: catalogImage.public_url || 'compound-design', designRef: null }  // the URL is not used by the compound job
+      : await prepareDesign(supabase, catalogImage, catalogImageId);
+    const { designKit, designWords, variationPromptTemplate, catalogImageUrl, designRef } = prepared;
     if (!catalogImageUrl) {
       console.error('❌ No catalog image URL available');
       return NextResponse.json(
@@ -339,6 +380,73 @@ export async function POST(request: NextRequest) {
       subjectCount: petImageUrls.length,
       petNames: petsData.map(p => p?.name || 'Uploaded Pet').join(', ')
     });
+
+    // Compound design: no size instruction, design options or slot plan; each pet is painted into its own slot picture
+    if (compound.status === 'ok') {
+      const { data: compoundRow, error: compoundInsertError } = await supabase
+        .from('customer_custom_images')
+        .insert({
+          customer_id: customer?.id ?? null,
+          customer_email: customer?.email ?? null,
+          guest_session_id: requester.guestId,
+          ip_hash: ipHash,
+          catalog_image_id: catalogImageId,
+          pet_id: petIds[0] || null,
+          pet_name: joinPetNames(nameValuesInSlotOrder(compound.definition, compound.lists, compoundValues)),
+          pet_breed_id: petsData[0]?.breed_id || null,
+          pet_coat_id: petsData[0]?.coat_id || null,
+          pet_image_url: petImageUrls[0],
+          pet_cloudinary_id: petCloudinaryIds[0],
+          status: 'generating',
+          is_public: true,
+          metadata: {
+            catalog_theme: (catalogImage as any).themes?.name,
+            catalog_style: (catalogImage as any).styles?.name,
+            catalog_breed: (catalogImage as any).breeds?.name,
+            subject_count: petImageUrls.length,
+            all_pet_ids: petIds.filter(id => id !== null),
+            all_pet_names: petsData.map(p => p?.name || 'Uploaded Pet'),
+            source,
+            ...(petsData[0]?.breed_id ? { breed_source: 'profile' } : {}),
+            compound: { values: compoundValues },
+          },
+        })
+        .select(`
+        id,
+        generated_image_url,
+        share_token,
+        status,
+        created_at
+      `)
+        .single();
+      if (compoundInsertError || !compoundRow) {
+        console.error('❌ Error creating custom image record:', compoundInsertError);
+        return NextResponse.json({ error: 'Failed to create custom image record' }, { status: 500 });
+      }
+      step('record');
+      const compoundTimings: Timings = { post: postTimings };
+      const compoundMeta = metaClientFromRequest(request);
+      const firstCompoundPet = petsData[0];
+      after(() =>
+        generateCompoundImage({
+          customImageId: compoundRow.id, catalogImageId, loaded: compound, values: compoundValues,
+          petImageUrls, petUploads, pets: petsData, metaClient: compoundMeta, requestStarted, timings: compoundTimings,
+        }).then(() => capturePreviews({ ids: [compoundRow.id] }))
+        .then(() => (firstCompoundPet?.breed_id ? undefined : detectPetBreed(compoundRow.id, supabase).then(() => undefined)))
+        .catch(async (error) => {
+          console.error('❌ Error in background generation:', error);
+          await supabase
+            .from('customer_custom_images')
+            .update({
+              status: 'failed',
+              error_message: error instanceof Error ? error.message : 'Generation failed'
+            })
+            .eq('id', compoundRow.id);
+        })
+      );
+      compoundTimings.request = Date.now() - requestStarted;
+      return setGuestCookie(NextResponse.json({ ...compoundRow, status: 'generating' }), requester);
+    }
 
     // Calculate relative size instruction for multi-subject images
     let sizeInstruction: string | undefined;

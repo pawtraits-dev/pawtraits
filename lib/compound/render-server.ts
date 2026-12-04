@@ -212,6 +212,12 @@ async function load(publicId: string): Promise<Image> {
   return img;
 }
 
+/** Drop every decoded picture held for reuse (the print-size render calls this so 4K pictures do not stay in memory) */
+export function clearImageCache(): void {
+  imageCache.clear();
+  adjustedCache.clear();
+}
+
 export async function loadSpecImages(spec: RenderSpec, shape: Shape, opts?: { slots?: Record<string, SlotPicture> }): Promise<RenderImages> {
   ensureCompoundFonts();
   const slots: Record<string, Image> = {};

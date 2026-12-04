@@ -18,6 +18,7 @@ import { designCaption, ensureSymbols } from '@/lib/captions/server';
 import { designCard, ensureFrameAssets, frameShapeUrls } from '@/lib/frames/server';
 import { FRAME_MAX, readFrameOverlay } from '@/lib/frames/frame';
 import { loadPrintCrop } from '@/lib/print/print-crop-server';
+import { compoundPageInfo } from '@/lib/compound/page';
 
 // Use service role client to bypass RLS for public catalog data
 const db = createClient(
@@ -95,12 +96,18 @@ export async function loadDesignPageData(id: string): Promise<DesignPageResult> 
 
   // How many pets: image_catalog.subjects (kept in step with generation_parameters by a trigger,
   // multi-pet plan phase 1), else generation_parameters for anything older
-  const subjectCount = Math.max(1,
+  // Compound designs (Mugshot, Wanted poster): the template decides how many pets; null for every other design
+  const compound = await compoundPageInfo(db as any, catalogImage.id);
+  const compoundOn = compound?.available === true ? compound : null;
+  const subjectCount = compoundOn ? compoundOn.slotCount : Math.max(1,
     Array.isArray(catalogImage.subjects) ? catalogImage.subjects.length : 0,
     Array.isArray(catalogImage.generation_parameters?.subjects) ? catalogImage.generation_parameters.subjects.length : 0);
   const isMultiSubject = subjectCount > 1;
   // Who goes where (multi-pet plan phase 2): one slot per pet, left to right, photo N → slot N
-  const slots = isMultiSubject ? await loadSlots(db, subjectsOf(catalogImage)) : [];
+  let slots = isMultiSubject ? await loadSlots(db, subjectsOf(catalogImage)) : [];
+  if (compoundOn && slots.length !== compoundOn.slotCount) {
+    slots = compoundOn.slotLabels.map(label => ({ label, breedName: null, animalType: null, pose: null })) as typeof slots;
+  }
 
   // Personalised football kit: the customer chooses the name and number on the shirt (one-pet
   // designs only). Separate read so the page still works before the 2026-10-20 migration.
@@ -180,10 +187,12 @@ export async function loadDesignPageData(id: string): Promise<DesignPageResult> 
   // Format response
   const response = {
     mugMockups,
-    kit: kit ? { name: kit.name, number: kit.number, motto } : null,
-    words,
-    caption,
-    frame,
+    // A compound design never shows the shirt, words, name plate or frame options
+    kit: !compoundOn && kit ? { name: kit.name, number: kit.number, motto } : null,
+    words: compoundOn ? null : words,
+    caption: compoundOn ? null : caption,
+    frame: compoundOn ? null : frame,
+    compound,
     printCrop,
     id: catalogImage.id,
     cloudinaryPublicId: catalogImage.cloudinary_public_id,
