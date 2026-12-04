@@ -35,6 +35,7 @@ export type AiFeature =
   | 'kit-lettering'         // name + number on a personalised football shirt (Gemini edit)
   | 'kit-check'             // reading the shirt lettering back (Claude Haiku)
   | 'pet-breed'             // breed of an uploaded pet photo (customisation analytics)
+  | 'pet-likeness'          // description of the customer's pet, before painting (lib/customise/describe-pet.ts)
   | 'description'
   | 'composition-analysis'
   | 'theme-from-image'

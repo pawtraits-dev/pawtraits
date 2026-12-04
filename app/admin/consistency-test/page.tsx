@@ -5,16 +5,49 @@ import { ScanSearch, Upload, Wand2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ReferencePicker, type Ref } from '@/components/admin/VariationRunDialog';
 
-type Variant = { key: string; label: string; model: string; design: 'live' | 'clean'; prompt: 'live' | 'focused' };
+type Variant = { key: string; label: string; model: string; design: 'live' | 'clean' | 'empty' | 'original'; prompt: string; photo?: 'full' | 'crop'; guide?: boolean };
 type Result = { variant: string; repeat: number; ok: boolean; seconds: number; url?: string; thinking?: number; input?: number; costUsd?: number | null; error?: string };
 type Test = {
   testId: string; at: string; size: string; petUrl: string | null;
   design: { id: string; title: string; aspectRatio: string | null; animal: string | null };
   designUrls: Record<string, string>; prompts: Record<string, string>; variants: Variant[]; results: Result[];
+  cropUrl?: string | null; cropped?: boolean; guideUrl?: string | null; likeness?: Record<string, any> | null;
 };
 type Recent = { id: string; created_at: string; pet_image_url: string; design: { public_url: string } | null };
 
-const DEFAULT_VARIANTS = ['live', 'clean', 'clean-focused', 'old'];
+const DEFAULT_VARIANTS = ['live', 'likeness-crop', 'original-crop', 'original-crop-no-words'];
+const DESIGN_NOTE: Record<string, string> = { live: 'design as live', clean: 'clean 1024px design', empty: 'design with the animal removed' };
+const PROMPT_LABEL: Record<string, string> = {
+  live: 'Live prompt', classic: 'Classic prompt', focused: 'Focused prompt', crop: 'Likeness + crop prompt', 'crop-no-words': 'Crop, no description prompt',
+  empty: 'Empty scene prompt', 'empty-no-words': 'Empty scene, no description prompt', 'empty-pose': 'Empty scene + pose guide prompt', 'empty-pose-no-words': 'Empty scene + pose guide, no description prompt',
+};
+const setupNote = (v: Variant) => `${v.model} · ${DESIGN_NOTE[v.design] ?? v.design}${v.guide ? ' + blurred pose guide' : ''}${v.photo === 'crop' ? ' + pet cropped close' : ''} · ${v.prompt} prompt`;
+
+/** What Haiku wrote about the pet (the words the painter was told), as a plain list */
+function LikenessBox({ t }: { t: Test }) {
+  const l = t.likeness;
+  if (!l && !t.cropUrl) return null;
+  const rows: [string, string][] = l ? [['Summary', l.summary], ['Coat', [l.coat_colours, l.coat_pattern, l.coat_length_texture].filter(Boolean).join('; ')], ['Face', l.face], ['Eyes', l.eyes], ['Ears', l.ears], ['Body markings', l.body_markings], ['Age and build', [l.age, l.build].filter(Boolean).join('; ')], ['Distinctive', l.distinctive]] : [];
+  return (
+    <div className="rounded-md border bg-gray-50 p-3 flex gap-4 items-start text-sm">
+      {t.cropUrl && (
+        <div className="w-32 shrink-0">
+          <Thumb url={t.cropUrl} label={t.cropped === false ? 'Not cropped (no usable box)' : 'Cropped close'} />
+        </div>
+      )}
+      {t.guideUrl && <div className="w-32 shrink-0"><Thumb url={t.guideUrl} label="Blurred pose guide" /></div>}
+      <div className="min-w-0">
+        <p className="font-medium text-gray-800 mb-1">What Pawcasso was told about the pet</p>
+        {l ? (
+          <ul className="text-xs text-gray-700 space-y-0.5">
+            {rows.filter(([, v]) => v).map(([k, v]) => <li key={k}><span className="font-medium">{k}:</span> {v}</li>)}
+            {l.box && <li className="text-gray-500">Box found: x {l.box.x}, y {l.box.y}, w {l.box.w}, h {l.box.h}</li>}
+          </ul>
+        ) : <p className="text-xs text-gray-500">No description was made (or this test was run before it was recorded).</p>}
+      </div>
+    </div>
+  );
+}
 const usd = (v?: number | null) => (v == null ? '–' : `$${v.toFixed(3)}`);
 const small = (u: string, w = 500) => (u.includes('/image/upload/') ? u.replace('/image/upload/', `/image/upload/c_limit,w_${w},f_auto,q_auto/`) : u);
 
@@ -57,6 +90,7 @@ function TestResults({ t }: { t: Test }) {
         <span className="text-gray-500">{new Date(t.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
         <span className="font-medium ml-auto tabular-nums">{usd(t.results.reduce((s, r) => s + (r.costUsd ?? 0), 0))}</span>
       </div>
+      <LikenessBox t={t} />
       <div className="overflow-x-auto">
         <table className="w-full text-sm border-separate border-spacing-2">
           <thead>
@@ -72,10 +106,10 @@ function TestResults({ t }: { t: Test }) {
               <tr key={v.key} className="align-top">
                 <td className="text-gray-800">
                   <p className="font-medium">{v.label}</p>
-                  <p className="text-xs text-gray-500">{v.model}<br />{v.design === 'clean' ? 'clean 1024px design' : 'design as live'} · {v.prompt} prompt</p>
+                  <p className="text-xs text-gray-500">{setupNote(v)}</p>
                 </td>
                 <td className="w-36"><Thumb url={t.designUrls[v.design]} /></td>
-                <td className="w-36"><Thumb url={t.petUrl || undefined} sub="not recorded" /></td>
+                <td className="w-36"><Thumb url={(v.photo === 'crop' && t.cropUrl) || t.petUrl || undefined} sub="not recorded" /></td>
                 {Array.from({ length: repeats }, (_, i) => {
                   const r = t.results.find((x) => x.variant === v.key && x.repeat === i + 1);
                   return (
@@ -91,7 +125,7 @@ function TestResults({ t }: { t: Test }) {
       </div>
       {Object.entries(t.prompts).filter(([k]) => t.variants.some((v) => v.prompt === k)).map(([k, p]) => (
         <details key={k} className="text-sm">
-          <summary className="cursor-pointer text-gray-700">{k === 'live' ? 'Live prompt' : 'Focused prompt'} ({p.length} characters)</summary>
+          <summary className="cursor-pointer text-gray-700">{PROMPT_LABEL[k] ?? k} ({p.length} characters)</summary>
           <pre className="mt-2 whitespace-pre-wrap text-xs bg-gray-50 rounded p-3 text-gray-800">{p}</pre>
         </details>
       ))}
@@ -198,7 +232,7 @@ export default function ConsistencyTestPage() {
             {variants.map((v) => (
               <label key={v.key} className="flex items-start gap-2 text-sm">
                 <input type="checkbox" checked={chosen.includes(v.key)} onChange={() => toggle(v.key)} className="mt-1" />
-                <span>{v.label}<span className="block text-xs text-gray-500">{v.model} · {v.design === 'clean' ? 'clean 1024px design' : 'design as live'} · {v.prompt} prompt</span></span>
+                <span>{v.label}<span className="block text-xs text-gray-500">{setupNote(v)}</span></span>
               </label>
             ))}
             <label className="flex items-center gap-2 text-sm">
@@ -211,6 +245,7 @@ export default function ConsistencyTestPage() {
               <Wand2 className="w-4 h-4 mr-2" />
               {running ? <>Painting {calls}… <Elapsed since={running} /></> : calls > maxCalls ? `At most ${maxCalls} paintings` : `Paint ${calls} (about $${(calls * 0.06).toFixed(2)})`}
             </Button>
+            {chosen.some((k) => variants.find((v) => v.key === k)?.design === 'empty') && <p className="text-xs text-gray-500">Animal-removed set-ups: the first time for a design, one extra painting removes its animal (kept for next time).</p>}
             {running && <p className="text-xs text-gray-500">Up to 8 at a time; usually one to two minutes.</p>}
             {error && <p className="text-sm text-red-700">{error}</p>}
           </div>

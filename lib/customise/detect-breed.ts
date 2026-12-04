@@ -14,7 +14,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createWithUsage } from '@/lib/ai/usage';
 import { serviceClient } from '@/lib/qr/server';
 
-const MODEL = 'claude-haiku-4-5-20251001';
+export const MODEL = 'claude-haiku-4-5-20251001';
 let client: Anthropic | null = null;
 
 type Breed = { id: string; name: string; animal_type: 'dog' | 'cat'; alternative_names: string[] | null };

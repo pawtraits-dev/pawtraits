@@ -57,7 +57,7 @@ function Card({ p }: { p: Painting }) {
       </div>
       {p.error_message && <p className="text-sm text-red-700">{p.error_message}</p>}
       <div className={`grid gap-3 ${pets.length > 1 ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'}`}>
-        <Pic label="Design (as sent to Gemini)" url={m.catalog_image_url || d?.public_url} full={d?.cloudinary_public_id ? `https://res.cloudinary.com/dnhzfz8xv/image/upload/${d.cloudinary_public_id}` : null} />
+        <Pic label="Design (as sent to Gemini)" url={m.reference_image_url || m.catalog_image_url || d?.public_url} full={d?.cloudinary_public_id ? `https://res.cloudinary.com/dnhzfz8xv/image/upload/${d.cloudinary_public_id}` : null} />
         {pets.map((u, i) => <Pic key={i} label={pets.length > 1 ? `Pet photo ${i + 1}` : 'Pet photo (as sent)'} url={u} />)}
         <Pic label="Result" url={m.full_size_url ? shrink(m.full_size_url) : p.generated_image_url} full={m.full_size_url || p.generated_image_url} />
       </div>

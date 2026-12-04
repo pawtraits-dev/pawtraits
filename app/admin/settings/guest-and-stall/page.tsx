@@ -71,6 +71,22 @@ export default function GuestAndStallSettingsPage() {
       </Card>
 
       <Card>
+        <CardHeader><CardTitle className="text-lg">How Pawcasso paints a customer&rsquo;s pet</CardTitle></CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <label className="block">
+            <span className="font-medium">How Pawcasso paints a customer&rsquo;s pet</span>
+            <p className="text-xs text-gray-500">Likeness first keeps the customer&rsquo;s pet&rsquo;s own markings, colours and age, and takes only the pose, setting and style from the design. Switch back to Classic if previews look worse.</p>
+            <select className="mt-1 block w-full rounded border border-gray-300 px-3 py-2" disabled={saving === 'painting_prompt_version'}
+              value={draft.painting_prompt_version === 'classic' ? 'classic' : 'likeness'}
+              onChange={e => { setDraft({ ...draft, painting_prompt_version: e.target.value }); save('painting_prompt_version', e.target.value); }}>
+              <option value="likeness">Likeness first (new)</option>
+              <option value="classic">Classic (before 3 Dec 2026)</option>
+            </select>
+          </label>
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardHeader><CardTitle className="text-lg">Stall: pay on your phone</CardTitle></CardHeader>
         <CardContent className="space-y-4 text-sm">
           <div>
