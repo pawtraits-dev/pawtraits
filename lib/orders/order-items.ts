@@ -85,6 +85,12 @@ export async function createOrderItems(
         printMeta = files.meta;
       } catch (e) {
         console.error(`❌ Order ${order.id}: could not build print URL for ${item.imageId}`, e);
+        // A compound picture is still rendered at print size afterwards (finishPrintFiles reads this marker)
+        if (img.compound) {
+          const { compoundShapeFor } = await import('@/lib/compound/print');
+          const shape = compoundShapeFor(productData);
+          printMeta = { compound: { shape: shape ?? '2:3', state: shape && img.compound.spec.layouts[shape] ? 'pending' : 'skipped' } };
+        }
       }
     }
 

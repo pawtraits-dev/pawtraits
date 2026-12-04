@@ -32,12 +32,9 @@ export function compoundShapeFor(productData: any): Shape | null {
   return shape === '2:3' || shape === '3:4' ? shape : null;
 }
 
-/** A stored render is a Cloudinary public id; a full delivery URL is read down to its public id */
+/** A stored render is a bare Cloudinary public id (lib/compound/generate.ts and bake.ts store `publicId`) */
 export function renderPublicId(v: string | undefined | null): string | null {
-  if (!v) return null;
-  if (!/^https?:\/\//i.test(v)) return v;
-  const m = /\/upload\/(?:[^/]+\/)*?(?:v\d+\/)?(.+?)(?:\.[a-z0-9]+)?$/i.exec(v.split('?')[0]);
-  return m ? m[1] : null;
+  return v ? v : null;
 }
 
 export interface CompoundInterimPlan {
@@ -110,7 +107,12 @@ export async function compoundInterimFiles(img: ResolvedOrderImage, productData:
   // Same uncropped fallback as ordinary lines: the whole stored picture
   const { getPrintUrl } = await import('@/lib/orders/order-image');
   const printUrl = sourceId ? await cloudinaryService.getGelatoPrintUrl(sourceId, orderId) : await getPrintUrl(img, orderId);
-  return { printUrl, selfPrintUrl: null, meta: { version: 1, uncropped: true, reason: !widthCm || !heightCm ? 'product has no size' : 'source dimensions unavailable' } };
+  // The line is still rendered at print size later: same pending/skipped rule as the normal path
+  const state = shape && compound.spec.layouts[shape] ? 'pending' : 'skipped';
+  return {
+    printUrl, selfPrintUrl: null,
+    meta: { version: 1, uncropped: true, reason: !widthCm || !heightCm ? 'product has no size' : 'source dimensions unavailable', compound: { shape: shape ?? '2:3', state } },
+  };
 }
 
 /** For each slot, the lowest dpi its picture prints at (PRINT_DPI × source crop width ÷ destination width) */
@@ -140,6 +142,10 @@ export interface PrintDeps {
   /** Gemini 4K re-render: base64 in, base64 out */
   makeMaster(base64: string, customerImageId: string): Promise<string>;
   uploadMaster(base64: string, publicId: string): Promise<{ publicId: string; width: number; height: number }>;
+  /** pause between lock checks */
+  sleep(ms: number): Promise<void>;
+  /** release the decoded pictures the renderer holds */
+  releaseImages(): Promise<void>;
 }
 
 export const defaultDeps: PrintDeps = {
@@ -154,6 +160,7 @@ export const defaultDeps: PrintDeps = {
   },
   async fetchPainting(pic) {
     const cloudinary = (await import('cloudinary')).v2;
+    (await import('./render-server')).configureCloudinary();
     const url = cloudinary.url(pic.publicId, { secure: true, type: 'upload', format: 'png', sign_url: false });
     const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
     if (!res.ok) throw new Error(`Couldn't download the slot picture (${res.status})`);
@@ -170,7 +177,13 @@ export const defaultDeps: PrintDeps = {
     const { cloudinaryService } = await import('@/lib/cloudinary');
     return cloudinaryService.uploadPrintMaster(base64, publicId);
   },
+  sleep: ms => new Promise(r => setTimeout(r, ms)),
+  async releaseImages() { (await import('./render-server')).clearImageCache(); },
 };
+
+/** Same idea as RENDER_LOCK_MS in lib/print/print-master.ts: slot masters in progress this recently are left alone */
+export const SLOT_MASTER_LOCK_MS = 10 * 60_000;
+const LOCK_WAIT_MS = 5_000, LOCK_WAIT_TRIES = 24;
 
 const readJson = (v: any) => { if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return null; } };
 
@@ -190,6 +203,18 @@ export async function renderCompoundPrintFiles(db: SupabaseClient, item: any, de
     return 'failed';
   };
   try {
+    // The Stripe webhook may have sent the line to the printer before this ran: re-read its state first
+    const { data: fresh0, error: stateErr } = await db.from('order_items')
+      .select('*, orders!inner(id, gelato_order_id, self_print_status, status)').eq('id', item.id).maybeSingle();
+    if (stateErr) return await fail(`Could not check the order line: ${stateErr.message}`);
+    if (fresh0) {
+      const { isOpenForPrintFiles } = await import('@/lib/fulfillment/shared');
+      if (!isOpenForPrintFiles(fresh0.orders, fresh0)) {
+        const was: Record<string, any> = readJson(fresh0.print_file_meta) ?? interim;
+        await db.from('order_items').update({ print_file_meta: { ...was, compound: { ...(was.compound ?? {}), state: 'sent' } } }).eq('id', item.id);
+        return 'skipped';
+      }
+    }
     const rs = readJson(item.render_spec);
     const spec: RenderSpec | null = rs && rs.schema === 1 ? rs : await deps.resolveSpec(db, item.image_id);
     if (!spec) return await fail('No render spec');
@@ -202,27 +227,65 @@ export async function renderCompoundPrintFiles(db: SupabaseClient, item: any, de
     const bleed = mmToPx(SELF_PRINT_BLEED_MM);
 
     // Customised pictures only: pet paintings below 200 dpi get a 4K master, made once and kept
-    const { data: custom } = await db.from('customer_custom_images').select('*').eq('id', item.image_id).maybeSingle();
+    let { data: custom } = await db.from('customer_custom_images').select('*').eq('id', item.image_id).maybeSingle();
     const notes: string[] = [];
-    const masters: Record<string, SlotPicture> = { ...(custom?.generation_metadata?.compound?.slotMasters ?? {}) };
+    let masters: Record<string, SlotPicture> = { ...(custom?.generation_metadata?.compound?.slotMasters ?? {}) };
     const masterUsed: string[] = [];
     const needs = slotPrintNeeds(layoutSpec(spec, { shape, width, height }, await deps.measurer()), spec);
-    if (custom) {
-      for (const s of spec.slots) {
-        if (masters[s.slot] || !((needs[s.slot] ?? Infinity) < PRINT_MASTER_BELOW_DPI)) continue;
-        try {
-          const data = await deps.makeMaster(await deps.fetchPainting(s), item.image_id);
-          const up = await deps.uploadMaster(data, `master-${item.image_id}-${s.slot}`);
-          const made: SlotPicture = { slot: s.slot, publicId: up.publicId, width: up.width, height: up.height };
-          // Re-read, then merge: never overwrite other keys
-          const { data: fresh } = await db.from('customer_custom_images').select('*').eq('id', item.image_id).maybeSingle();
-          const gm = { ...(fresh?.generation_metadata ?? {}) };
-          gm.compound = { ...(gm.compound ?? {}), slotMasters: { ...(gm.compound?.slotMasters ?? {}), [s.slot]: made } };
-          const { error: upErr } = await db.from('customer_custom_images').update({ generation_metadata: gm }).eq('id', item.image_id);
-          if (upErr) throw new Error(upErr.message);
-          masters[s.slot] = made;
-        } catch (e: any) {
-          notes.push(`4K picture for ${s.slot} not made: ${String(e?.message ?? e).slice(0, 120)}`);
+    const wanted = () => spec.slots.filter(s => !masters[s.slot] && (needs[s.slot] ?? Infinity) < PRINT_MASTER_BELOW_DPI);
+    if (custom && wanted().length) {
+      // The ordinary 4K re-render's lock (print_master_status / print_master_started_at): two runs never pay for the same slot
+      const tryLock = async (): Promise<'got' | 'held' | 'unavailable'> => {
+        if (custom.print_master_status === 'rendering' && custom.print_master_started_at
+            && Date.now() - new Date(custom.print_master_started_at).getTime() < SLOT_MASTER_LOCK_MS) return 'held';
+        const { error: lockErr } = await db.from('customer_custom_images')
+          .update({ print_master_status: 'rendering', print_master_started_at: new Date().toISOString(), print_master_error: null }).eq('id', item.image_id);
+        return lockErr ? 'unavailable' : 'got';
+      };
+      let lock = await tryLock();
+      for (let i = 0; lock === 'held' && i < LOCK_WAIT_TRIES; i++) {
+        await deps.sleep(LOCK_WAIT_MS);
+        ({ data: custom } = await db.from('customer_custom_images').select('*').eq('id', item.image_id).maybeSingle());
+        if (!custom) break;
+        masters = { ...(custom.generation_metadata?.compound?.slotMasters ?? {}) };
+        if (!wanted().length) break;
+        lock = await tryLock();
+      }
+      if (custom && wanted().length) {
+        if (lock !== 'got') {
+          notes.push(lock === 'held' ? '4K pictures being made by another run: not waited for' : '4K pictures not made: could not take the lock');
+        } else {
+          try {
+            // All slots of the line at once; a failure is a note, never fatal
+            const made = await Promise.all(wanted().map(async (s): Promise<SlotPicture | null> => {
+              try {
+                const data = await deps.makeMaster(await deps.fetchPainting(s), item.image_id);
+                const up = await deps.uploadMaster(data, `master-${item.image_id}-${s.slot}`);
+                return { slot: s.slot, publicId: up.publicId, width: up.width, height: up.height };
+              } catch (e: any) {
+                notes.push(`4K picture for ${s.slot} not made: ${String(e?.message ?? e).slice(0, 120)}`);
+                return null;
+              }
+            }));
+            const done = made.filter((m): m is SlotPicture => !!m);
+            if (done.length) {
+              try {
+                // Re-read, then merge once: never overwrite other keys
+                const { data: fresh } = await db.from('customer_custom_images').select('*').eq('id', item.image_id).maybeSingle();
+                const gm = { ...(fresh?.generation_metadata ?? {}) };
+                const slotMasters = { ...(gm.compound?.slotMasters ?? {}) };
+                for (const m of done) slotMasters[m.slot] = m;
+                gm.compound = { ...(gm.compound ?? {}), slotMasters };
+                const { error: upErr } = await db.from('customer_custom_images').update({ generation_metadata: gm }).eq('id', item.image_id);
+                if (upErr) throw new Error(upErr.message);
+              } catch (e: any) {
+                notes.push(`4K pictures not stored: ${String(e?.message ?? e).slice(0, 120)}`);
+              }
+              for (const m of done) masters[m.slot] = m;
+            }
+          } finally {
+            try { await db.from('customer_custom_images').update({ print_master_status: null, print_master_started_at: null }).eq('id', item.image_id); } catch { /* lock expires on its own */ }
+          }
         }
       }
     }
@@ -240,8 +303,13 @@ export async function renderCompoundPrintFiles(db: SupabaseClient, item: any, de
     const dpis = Object.keys(slotDpi).map(k => slotDpi[k]);
     const lowest = dpis.length ? Math.min(...dpis) : PRINT_DPI;
 
-    const trim = await deps.render(spec, { shape, width, height, bleed: 0 }, `${item.id}-trim`, slotMasters);
-    const bled = await deps.render(spec, { shape, width, height, bleed }, `${item.id}-bleed`, slotMasters);
+    let trim: { secureUrl: string }, bled: { secureUrl: string };
+    try {
+      trim = await deps.render(spec, { shape, width, height, bleed: 0 }, `${item.id}-trim`, slotMasters);
+      bled = await deps.render(spec, { shape, width, height, bleed }, `${item.id}-bleed`, slotMasters);
+    } finally {
+      try { await deps.releaseImages(); } catch { /* memory only */ }
+    }
 
     const finalDpi = Math.min(PRINT_DPI, lowest);
     const meta = {

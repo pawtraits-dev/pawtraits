@@ -197,15 +197,8 @@ export async function rebuildOpenOrderItems(supabase: SupabaseClient, imageId: s
 export async function finishPrintFiles(supabase: SupabaseClient, orderItems: any[]): Promise<void> {
   const { cloudinaryService } = await import('@/lib/cloudinary');
   const needMaster = new Set<string>();
-  // Compound designs: the print-size render (sequential, so a slot master made for one line is reused by the next)
-  const compoundRendered = new Set<any>();
   for (const item of orderItems) {
-    if (item.print_file_meta?.compound?.state !== 'pending') continue;
-    const { renderCompoundPrintFiles } = await import('@/lib/compound/print');
-    if (await renderCompoundPrintFiles(supabase, item) === 'ready') compoundRendered.add(item);
-  }
-  for (const item of orderItems) {
-    if (compoundRendered.has(item)) continue; // its interim file has been replaced
+    if (item.print_file_meta?.compound) continue; // compound lines: rendered (or warmed) last, below
     if (item.print_file_meta?.print_master === 'pending') needMaster.add(item.image_id);
     else if (item.print_file_meta?.ai_upscaled && item.self_print_file_url) {
       await cloudinaryService.warmDerived(item.self_print_file_url, 60_000);
@@ -218,6 +211,20 @@ export async function finishPrintFiles(supabase: SupabaseClient, orderItems: any
   }
   for (const imageId of Array.from(needMaster)) {
     await ensurePrintMaster(supabase, imageId);
+  }
+  // Compound designs last, so ordinary lines are never held up by them: the print-size render
+  // (sequential, so a slot master made for one line is reused by the next)
+  for (const item of orderItems) {
+    if (!item.print_file_meta?.compound) continue;
+    let rendered = false;
+    if (item.print_file_meta.compound.state === 'pending') {
+      const { renderCompoundPrintFiles } = await import('@/lib/compound/print');
+      rendered = await renderCompoundPrintFiles(supabase, item) === 'ready';
+    }
+    // Interim file kept (render failed, skipped or already sent): warm it as an ordinary line is
+    if (!rendered && item.print_file_meta.ai_upscaled && item.self_print_file_url) {
+      await cloudinaryService.warmDerived(item.self_print_file_url, 60_000);
+    }
   }
 }
 
