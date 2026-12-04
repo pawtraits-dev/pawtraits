@@ -1,5 +1,13 @@
 {
   "functions": {
+    "app/api/webhooks/stripe/route.ts": {
+      "maxDuration": 300,
+      "memory": 1769
+    },
+    "app/api/admin/orders/[id]/fulfilment/route.ts": {
+      "maxDuration": 300,
+      "memory": 1769
+    },
     "app/api/admin/generate-variations/route.ts": {
       "maxDuration": 300,
       "memory": 1024

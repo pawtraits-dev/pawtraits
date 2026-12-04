@@ -105,15 +105,26 @@ export async function createOrderItems(
       product_data: productData,
       is_physical: !isDigital,
       is_digital: isDigital,
+      // Compound designs only: exactly what was bought (ordinary rows get no new key)
+      ...(img?.compound ? { render_spec: img.compound.spec } : {}),
     });
   }
 
-  let { data: inserted, error } = await supabase.from('order_items').insert(rows).select('*');
-  if (error && /self_print_file_url|print_file_meta/.test(error.message || '')) {
-    // Print-crop migration not run yet — never lose the order lines over it
-    console.error('⚠️ order_items print-file columns missing — run db/migrations/2026-09-30-print-crops.sql');
-    ({ data: inserted, error } = await supabase.from('order_items')
-      .insert(rows.map(({ self_print_file_url, print_file_meta, ...rest }) => rest)).select('*'));
+  let insertRows = rows;
+  let { data: inserted, error } = await supabase.from('order_items').insert(insertRows).select('*');
+  // Migrations not run yet — never lose the order lines over them. Each fallback applies at most once, in whichever order the database complains.
+  let strippedSpec = false, strippedPrint = false;
+  while (error) {
+    if (!strippedSpec && /render_spec/.test(error.message || '')) {
+      console.error('⚠️ order_items.render_spec missing — run db/migrations/2026-12-04-compound-designs.sql');
+      strippedSpec = true;
+      insertRows = insertRows.map(({ render_spec, ...rest }) => rest);
+    } else if (!strippedPrint && /self_print_file_url|print_file_meta/.test(error.message || '')) {
+      console.error('⚠️ order_items print-file columns missing — run db/migrations/2026-09-30-print-crops.sql');
+      strippedPrint = true;
+      insertRows = insertRows.map(({ self_print_file_url, print_file_meta, ...rest }) => rest);
+    } else break;
+    ({ data: inserted, error } = await supabase.from('order_items').insert(insertRows).select('*'));
   }
   if (error) {
     console.error(`❌ Failed to create order items for ${order.id}`, error);

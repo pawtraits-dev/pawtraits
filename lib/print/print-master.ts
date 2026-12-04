@@ -64,6 +64,8 @@ export async function ensurePrintMaster(supabase: SupabaseClient, customImageId:
   const { data: custom, error } = await supabase.from('customer_custom_images').select('*').eq('id', customImageId).maybeSingle();
   if (error) return { status: 'failed', error: error.message };
   if (!custom) return { status: 'not_needed' };
+  // A compound picture is never re-painted as a whole (Gemini would change the words)
+  if (custom.generation_metadata?.compound) return { status: 'not_needed' };
 
   if (custom.print_master_cloudinary_id && !opts.force) {
     const rebuilt = await rebuildOpenOrderItems(supabase, customImageId);
@@ -195,7 +197,15 @@ export async function rebuildOpenOrderItems(supabase: SupabaseClient, imageId: s
 export async function finishPrintFiles(supabase: SupabaseClient, orderItems: any[]): Promise<void> {
   const { cloudinaryService } = await import('@/lib/cloudinary');
   const needMaster = new Set<string>();
+  // Compound designs: the print-size render (sequential, so a slot master made for one line is reused by the next)
+  const compoundRendered = new Set<any>();
   for (const item of orderItems) {
+    if (item.print_file_meta?.compound?.state !== 'pending') continue;
+    const { renderCompoundPrintFiles } = await import('@/lib/compound/print');
+    if (await renderCompoundPrintFiles(supabase, item) === 'ready') compoundRendered.add(item);
+  }
+  for (const item of orderItems) {
+    if (compoundRendered.has(item)) continue; // its interim file has been replaced
     if (item.print_file_meta?.print_master === 'pending') needMaster.add(item.image_id);
     else if (item.print_file_meta?.ai_upscaled && item.self_print_file_url) {
       await cloudinaryService.warmDerived(item.self_print_file_url, 60_000);
@@ -222,6 +232,7 @@ export const DOWNLOAD_MIN_PX = Number(process.env.DOWNLOAD_MIN_PX) || 2000;
 export async function customPreviewIsSmall(supabase: SupabaseClient, imageId: string): Promise<boolean> {
   const { data: custom } = await supabase.from('customer_custom_images').select('*').eq('id', imageId).maybeSingle();
   if (!custom || custom.print_master_cloudinary_id || !custom.generated_cloudinary_id) return false;
+  if (custom.generation_metadata?.compound) return false; // its stored 2:3 render (2400×3600) is ample for a download
   const { cloudinaryService } = await import('@/lib/cloudinary');
   const dims = await cloudinaryService.getSourceDimensions(custom.generated_cloudinary_id);
   return !!dims && Math.max(dims.width, dims.height) < DOWNLOAD_MIN_PX;
