@@ -13,6 +13,8 @@
  * Nano Banana 2.1 (stable, Oct 2026) halves the per-image price of Nano Banana 2, but input
  * and thinking tokens cost more, so keep prompts and reference images lean.
  */
+
+import { ALLOWED_ASPECT_RATIOS, parseRatio } from '@/lib/print/print-geometry';
 export const GEMINI_IMAGE_MODELS = {
   pro: process.env.GEMINI_IMAGE_MODEL_PRO || 'gemini-nano-banana-2.1',
   flash: process.env.GEMINI_IMAGE_MODEL_FLASH || 'gemini-nano-banana-2.1',
@@ -93,14 +95,14 @@ export function imageDimensions(input: string | Uint8Array): { width: number; he
 
 /**
  * Aspect ratio to ask Gemini for when editing a reference image: the reference's own shape,
- * snapped to our allowed shapes (1:1, 2:3, 3:2, 2:1). Undefined if it can't be read.
+ * snapped to our allowed shapes (ALLOWED_ASPECT_RATIOS). Undefined if it can't be read.
  */
 export function ratioOfImage(input?: string | Uint8Array | null): string | undefined {
   if (!input) return undefined;
   const dims = imageDimensions(input);
   if (!dims || !dims.width || !dims.height) return undefined;
   const r = dims.width / dims.height;
-  const allowed: Array<[string, number]> = [['1:1', 1], ['2:3', 2 / 3], ['3:2', 3 / 2], ['2:1', 2]];
+  const allowed: Array<[string, number]> = ALLOWED_ASPECT_RATIOS.map((a) => [a, parseRatio(a)!]);
   let best = allowed[0];
   for (const a of allowed) if (Math.abs(r - a[1]) / a[1] < Math.abs(r - best[1]) / best[1]) best = a;
   return best[0];

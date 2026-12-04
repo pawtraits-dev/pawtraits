@@ -4,7 +4,7 @@
 
 ## The rule
 
-- **Reference images come in four shapes only:** 1:1 (square), 2:3 (portrait), 3:2 (landscape), 2:1 (wide, for mugs).
+- **Reference images come in six shapes only:** 1:1 (square), 2:3 (portrait), 3:2 (landscape), 3:4 (portrait), 4:3 (landscape), 2:1 (wide, for mugs). 3:4 / 4:3 were added 2026-12-03 (`db/migrations/2026-12-03-print-shapes-3x4.sql`).
 - **Foamex sizes from a 2:3 / 3:2 reference:**
 
 | Size | Blank | Shape | From the reference |
@@ -13,6 +13,7 @@
 | M | 200 × 300 mm | 2:3 | edge to edge, no crop |
 | L | 300 × 400 mm | 3:4 | centre crop, same as S |
 
+- **Foamex sizes from a 3:4 / 4:3 reference:** S and L print the whole picture edge to edge; M (and XL) are 2:3 crops, about 11% off the sides of a portrait (top and bottom of a landscape).
 - **Orientation follows the image.** A 3:2 landscape reference prints landscape (M 300 × 200, S 200 × 150, L 400 × 300) and S/L lose a little at the sides. Product rows can store the size either way round.
 - **Composition:** keep heads, paws and any text out of the outer 6% at the top and bottom (portrait) or left and right (landscape), so S and L never cut anything important.
 - **2:1 mug art:** Gemini can't make 2:1, so it is generated at 21:9 and cropped to 2:1 when used.
@@ -21,9 +22,9 @@
 
 | Where | What happens |
 |---|---|
-| Formats (admin) | The aspect ratio is a dropdown of the four shapes. The API rejects anything else for an active format; the database constraint does too (`formats_aspect_ratio_allowed`, applies to new/edited rows). Legacy formats can still be deactivated. |
+| Formats (admin) | The aspect ratio is a dropdown of the six shapes. The API rejects anything else for an active format; the database constraint does too (`formats_aspect_ratio_allowed`, applies to new/edited rows). Legacy formats can still be deactivated. |
 | Catalogue upload | The image's shape is matched to the nearest allowed ratio. More than 3% off → a warning to re-export (2:1 allows up to 20% so 21:9 mug art passes). |
-| Gemini generation | Every call pins the output shape to the format's ratio (`imageConfig.aspectRatio`): catalogue variations and customer portraits alike. |
+| Gemini generation | Every call pins the output shape to the format's ratio (`imageConfig.aspectRatio`): catalogue variations and customer portraits alike. When no format ratio is passed, `ratioOfImage` snaps the reference picture to the nearest of `ALLOWED_ASPECT_RATIOS`, so a 3:4 reference stays 3:4. |
 
 ## Print files
 
@@ -62,3 +63,13 @@ The buy sheet shows each size as a small thumbnail cut to that size's shape, and
 | Customer | `components/customise/BuyOptionsSheet.tsx` (shape thumbnails + trim note) |
 | 4K masters | `lib/print/print-master.ts` (`ensurePrintMaster`, `finishPrintFiles`) — called from the Stripe webhook via `after()` and from Rebuild print files |
 | Tests | `scripts/test-print-geometry.ts` (20 checks) |
+
+## Crop position (3 Dec 2026)
+
+- `image_catalog.print_crop_x` and `print_crop_y` (migration `2026-12-03-print-crop-position.sql`) say where the trim sits: 0 keeps the left or top edge, 0.5 the middle, 1 the right or bottom edge. NULL is the middle, so nothing changes until a position is saved.
+- Only where the crop sits moves. Its size, the dpi and the AI upscale decision are the same at every position (`positionedCrop` in `lib/print/print-geometry.ts`; helpers in `lib/print/print-crop.ts`).
+- Used by order print files (new orders, **Rebuild print files**, 4K-master rebuilds), trade printer files, framed prints, and the buy-sheet size thumbnails. Set in Admin, Image Details, **Print crop**, and on the upload page.
+- Customised pictures print with their design's position (`CUSTOM_PICTURES_USE_DESIGN_CROP`, default true; mug wraps never do).
+- Orders already placed keep their files until **Rebuild print files**; orders already at Gelato cannot be rebuilt.
+- Framed-card buy-sheet thumbnails (made by the server) and framed downloads stay centred.
+- The saved position is read only through `lib/print/print-crop-server.ts`, which never throws, so a missing column means centre.

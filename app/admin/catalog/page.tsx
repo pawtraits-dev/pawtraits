@@ -17,6 +17,7 @@ import ImageQrPanel from '@/components/admin/ImageQrPanel';
 import PictureWordsPanel from '@/components/admin/PictureWordsPanel';
 import CaptionPanel from '@/components/admin/CaptionPanel';
 import FramePanel from '@/components/admin/FramePanel';
+import PrintCropPanel from '@/components/admin/PrintCropPanel';
 import { extractDescriptionTitle } from '@/lib/utils';
 import ImageVariantGenerationModal from '@/components/ImageVariantGenerationModal';
 
@@ -1202,6 +1203,9 @@ function ImageDetailModal({
 
             {/* Framed card: Zodiac sign / tarot card */}
             <FramePanel imageId={image.id} onChanged={() => setPicVersion(Date.now())} />
+
+            {/* Print crop: where Small, Medium and Large are cut from the picture */}
+            <PrintCropPanel imageId={image.id} />
 
             {/* Sticker QR code */}
             <ImageQrPanel imageId={image.id} />

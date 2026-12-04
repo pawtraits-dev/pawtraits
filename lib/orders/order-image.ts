@@ -6,6 +6,9 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readFrameOverlay, type FrameCard, type FrameStyleId } from '@/lib/frames/frame';
+import type { CropPosition } from '@/lib/print/print-geometry';
+import { CUSTOM_PICTURES_USE_DESIGN_CROP } from '@/lib/print/print-crop';
+import { loadPrintCrop } from '@/lib/print/print-crop-server';
 
 export interface ResolvedOrderImage {
   kind: 'catalog' | 'custom';
@@ -25,9 +28,11 @@ export interface ResolvedOrderImage {
    * is also unframed and takes its place.
    */
   frame?: { card: FrameCard; style: FrameStyleId; sourceId: string } | null;
+  /** Where print crops sit (the design's; null = centre). Only read when asked for (resolveOrderImage opts.printCrop). */
+  printCrop?: CropPosition | null;
 }
 
-export async function resolveOrderImage(supabase: SupabaseClient, imageId: string): Promise<ResolvedOrderImage | null> {
+export async function resolveOrderImage(supabase: SupabaseClient, imageId: string, opts: { printCrop?: boolean } = {}): Promise<ResolvedOrderImage | null> {
   if (!imageId) return null;
 
   const { data: cat } = await supabase
@@ -49,6 +54,7 @@ export async function resolveOrderImage(supabase: SupabaseClient, imageId: strin
       previewUrl: cat.public_url ?? null,
       filename: (cat.filename || `pawtraits-${cat.id}`).replace(/\.[a-z0-9]+$/i, ''),
       catalogImageId: cat.id,
+      printCrop: opts.printCrop ? await loadPrintCrop(supabase, cat.id) : null,
     };
   }
 
@@ -68,6 +74,7 @@ export async function resolveOrderImage(supabase: SupabaseClient, imageId: strin
       filename: `pawtraits-${petSlug}-${custom.id.slice(0, 8)}`,
       catalogImageId: custom.catalog_image_id,
       printMasterPublicId: custom.print_master_cloudinary_id ?? null,
+      printCrop: opts.printCrop && CUSTOM_PICTURES_USE_DESIGN_CROP && custom.catalog_image_id && custom.generation_metadata?.kind !== 'mug' ? await loadPrintCrop(supabase, custom.catalog_image_id) : null,
       frame: (() => {
         const f = custom.generation_metadata?.frame;
         const sourceId = f?.base_cloudinary_id || custom.generation_metadata?.clean_cloudinary_id;
@@ -99,7 +106,7 @@ export interface PrintFiles {
 }
 
 /**
- * Print files for one order line: the reference image centre-cropped to the product's shape
+ * Print files for one order line: the reference image cropped at the design's print crop position (centre unless set)
  * (S/L are 3:4 crops of a 2:3 reference; M prints edge to edge) at 300 dpi.
  * Falls back to the uncropped original when the product has no dimensions or the
  * image isn't in Cloudinary.
@@ -108,14 +115,15 @@ export async function buildPrintFiles(img: ResolvedOrderImage, productData: any,
   const widthCm = Number(productData?.width_cm), heightCm = Number(productData?.height_cm);
   // A framed card is made from the picture without the frame (the frame is drawn per shape below)
   const sourceId = img.frame ? (img.printMasterPublicId || img.frame.sourceId) : (img.printMasterPublicId || img.cloudinaryPublicId);
+  const position = img.printCrop ?? null;
   if (sourceId && widthCm > 0 && heightCm > 0) {
     const { cloudinaryService } = await import('@/lib/cloudinary');
     const g = await import('@/lib/print/print-geometry');
     const source = await cloudinaryService.getSourceDimensions(sourceId);
     if (source) {
       const maxMp = Number(process.env.CLOUDINARY_MAX_TRANSFORM_MP) || 25;
-      const plan = g.planPrint(source, widthCm, heightCm);
-      const bleedPlan = g.planPrint(source, widthCm, heightCm, { bleedMm: g.SELF_PRINT_BLEED_MM });
+      const plan = g.planPrint(source, widthCm, heightCm, { position });
+      const bleedPlan = g.planPrint(source, widthCm, heightCm, { bleedMm: g.SELF_PRINT_BLEED_MM, position });
       const upscale = g.planUpscale(plan, maxMp);
       const bleedUpscale = g.planUpscale(bleedPlan, maxMp);
       // Resolution the print ends up with (AI upscale adds up to 4× the pre-upscale size)
@@ -143,6 +151,7 @@ export async function buildPrintFiles(img: ResolvedOrderImage, productData: any,
             output_px: [plan.outputPx.width, plan.outputPx.height],
             bleed_mm: g.SELF_PRINT_BLEED_MM,
             crop: plan.crop,
+          crop_position: position,
             effective_dpi: plan.effectiveDpi,
             ai_upscaled: !!upscale,
             final_dpi: finalDpi,
@@ -167,6 +176,7 @@ export async function buildPrintFiles(img: ResolvedOrderImage, productData: any,
           output_px: [plan.outputPx.width, plan.outputPx.height],
           bleed_mm: g.SELF_PRINT_BLEED_MM,
           crop: plan.crop,
+          crop_position: position,
           effective_dpi: plan.effectiveDpi,
           ai_upscaled: !!upscale,
           final_dpi: finalDpi,

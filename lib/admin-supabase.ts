@@ -784,6 +784,15 @@ export class AdminSupabaseService {
     return adminRequest<any>(`/api/admin/catalog/${imageId}/frame${versions ? '?versions=1' : ''}`, { method: 'DELETE' });
   }
 
+  /** Print crop position of a design (lib/print/print-crop.ts) */
+  async getPrintCrop(imageId: string): Promise<AdminResult<any>> {
+    return adminRequest<any>(`/api/admin/catalog/${imageId}/print-crop`);
+  }
+
+  async savePrintCrop(imageId: string, position: { x: number | null; y: number | null }, versions: boolean): Promise<AdminResult<any>> {
+    return adminRequest<any>(`/api/admin/catalog/${imageId}/print-crop`, jsonInit('PATCH', { ...position, versions }));
+  }
+
   /** Make a lettering test (painted on the original) the design's picture and lettering */
   async useKitLetteringTest(id: string, testId: string): Promise<AdminResult<{ ok: true; name: string; number: number | null }>> {
     return adminRequest<{ ok: true; name: string; number: number | null }>(`/api/admin/collections/team-versions/${id}`, jsonInit('POST', { action: 'use-test', testId }));

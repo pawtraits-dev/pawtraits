@@ -170,7 +170,7 @@ export async function rebuildOpenOrderItems(supabase: SupabaseClient, imageId: s
   const { resolveOrderImage, buildPrintFiles } = await import('@/lib/orders/order-image');
   const { isPostedPrintItem } = await import('@/lib/fulfillment/shared');
   const { cloudinaryService } = await import('@/lib/cloudinary');
-  const img = await resolveOrderImage(supabase, imageId);
+  const img = await resolveOrderImage(supabase, imageId, { printCrop: true });
   if (!img) return 0;
   let n = 0;
   for (const item of await openOrderItems(supabase, imageId)) {

@@ -180,7 +180,7 @@ export async function applyFulfilmentAction(supabase: SupabaseClient, orderId: s
       if (!rebuildItems.length) throw new FulfilmentError('Already at Gelato — its files were sent with the order.', 409);
       let rebuilt = 0;
       for (const item of rebuildItems) {
-        const img = await resolveOrderImage(supabase, item.image_id);
+        const img = await resolveOrderImage(supabase, item.image_id, { printCrop: true });
         if (!img) continue;
         const productData = typeof item.product_data === 'string' ? JSON.parse(item.product_data) : item.product_data;
         const files = await buildPrintFiles(img, productData, order.id);

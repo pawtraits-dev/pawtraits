@@ -49,7 +49,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const ids = Array.from(new Set(rows.map(l => l.image_id)));
   const [info, { data: refs }] = await Promise.all([
-    designInfo(supabase, ids),
+    designInfo(supabase, ids, { crops: true }),
     supabase.from('image_catalog').select('id, stock_ref').in('id', ids),
   ]);
   const lines = sortTradeLines(rows, info);   // same order as the print files: size, dogs/cats, breed
@@ -66,7 +66,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const d = info.get(l.image_id);
     // Size on the label as it's printed (turned to the design's orientation)
     const dims = d?.publicId ? await sourcePx(supabase, l, d.publicId) : null;
-    const p = dims && d?.publicId ? linePrint(d.publicId, dims, size) : null;
+    const p = dims && d?.publicId ? linePrint(d.publicId, dims, size, d.crop) : null;
     const sizeText = p ? `${p.widthMm / 10}×${p.heightMm / 10} cm` : `${TRADE_SIZES[size].w}×${TRADE_SIZES[size].h} cm`;
     // Stall links know S / M / L; an XL links to the design without a size
     const linkSize = (STICKER_SIZES as string[]).includes(size) ? (size as StickerSize) : null;

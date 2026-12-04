@@ -17,6 +17,7 @@ import { captionLayer, readCaptionOverlay } from '@/lib/captions/caption';
 import { designCaption, ensureSymbols } from '@/lib/captions/server';
 import { designCard, ensureFrameAssets, frameShapeUrls } from '@/lib/frames/server';
 import { FRAME_MAX, readFrameOverlay } from '@/lib/frames/frame';
+import { loadPrintCrop } from '@/lib/print/print-crop-server';
 
 // Use service role client to bypass RLS for public catalog data
 const db = createClient(
@@ -167,6 +168,9 @@ export async function loadDesignPageData(id: string): Promise<DesignPageResult> 
     console.warn('frame info failed', catalogImage.id, e);
   }
 
+  // Where the design's print crops sit, for the size thumbnails (separate tolerant read; null = centre)
+  const printCrop = await loadPrintCrop(db as any, catalogImage.id);
+
   // Wraparound (2:1) designs: the design on the mug photos, both sides, motto included
   const isWrap = (catalogImage.format as any)?.aspect_ratio === '2:1' || (Array.isArray(catalogImage.format) && (catalogImage.format as any)[0]?.aspect_ratio === '2:1');
   const mugMockups = isWrap && catalogImage.cloudinary_public_id
@@ -180,6 +184,7 @@ export async function loadDesignPageData(id: string): Promise<DesignPageResult> 
     words,
     caption,
     frame,
+    printCrop,
     id: catalogImage.id,
     cloudinaryPublicId: catalogImage.cloudinary_public_id,
     imageUrl: displayUrl,

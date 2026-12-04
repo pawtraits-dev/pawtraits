@@ -2,17 +2,18 @@
  * Print geometry — how one reference image becomes every print size.
  *
  * House rule (2026-09-30):
- *  - Reference images are generated in exactly one of four aspect ratios:
- *      1:1 (square) · 2:3 (portrait) · 3:2 (landscape) · 2:1 (wide, mugs)
- *  - A 2:3 / 3:2 reference prints M (200×300) edge to edge; S (150×200) and L (300×400) are
- *    3:4 / 4:3 and are centre-cropped from it — about 11% off the long edge, 5.5% each end.
+ *  - Reference images are generated in exactly one of six aspect ratios:
+ *      1:1 (square) · 2:3 (portrait) · 3:2 (landscape) · 3:4 (portrait) · 4:3 (landscape) · 2:1 (wide, mugs)
+ *  - A 2:3 / 3:2 picture prints M (and XL) edge to edge; S and L are 3:4 crops (about 11% off the long edge).
+ *    A 3:4 / 4:3 picture prints S and L edge to edge; M and XL are 2:3 crops (about 11% off the sides of a
+ *    portrait, top and bottom of a landscape).
  *  - The print is always in the reference image's orientation; product dimensions only give
  *    the shape, so it doesn't matter whether a product row stores 20×30 or 30×20.
  *
  * Pure functions only — safe to import from client components.
  */
 
-export const ALLOWED_ASPECT_RATIOS = ['1:1', '2:3', '3:2', '2:1'] as const;
+export const ALLOWED_ASPECT_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '2:1'] as const;
 export type AllowedAspectRatio = (typeof ALLOWED_ASPECT_RATIOS)[number];
 
 /** Default print resolution and the bleed added to self-print files (pre-cut blanks). */
@@ -83,7 +84,7 @@ export function printSizeFor(productWidthCm: number, productHeightCm: number, so
 }
 
 export interface CropBox {
-  /** Crop of the source, in source pixels (centred) */
+  /** Crop of the source, in source pixels (placed by the crop position; centred by default) */
   x: number; y: number; width: number; height: number;
   /** Share of the source area that survives the crop (1 = no crop) */
   kept: number;
@@ -91,17 +92,39 @@ export interface CropBox {
   trims: 'none' | 'top_bottom' | 'left_right';
 }
 
-/** Centre crop of a width×height source to the target aspect (targetW/targetH). */
-export function centreCrop(sourceW: number, sourceH: number, targetW: number, targetH: number): CropBox {
+/**
+ * Where a print crop sits when the picture is trimmed (Admin > Image Details > Print crop).
+ * x: across (0 keeps the left edge, 0.5 centre, 1 keeps the right edge); y: down (0 keeps the top, 1 the bottom).
+ * Missing, null or invalid = centre. Only the side being trimmed uses its value. The crop's size never changes, only where it sits.
+ */
+export interface CropPosition { x?: number | null; y?: number | null }
+
+/** 0..1 along one side: null, undefined, '', NaN and non-numbers → 0.5 (centre); numeric strings are read; out of range is clamped. */
+export function positionAlong(v: unknown): number {
+  if (v === null || v === undefined) return 0.5;
+  if (typeof v === 'string' && v.trim() === '') return 0.5;
+  if (typeof v !== 'number' && typeof v !== 'string') return 0.5;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0.5;
+  return Math.min(1, Math.max(0, n));
+}
+
+/** Crop of a width×height source to the target aspect (targetW/targetH), placed by `position` (centre when missing). */
+export function positionedCrop(sourceW: number, sourceH: number, targetW: number, targetH: number, position?: CropPosition | null): CropBox {
   const src = sourceW / sourceH;
   const tgt = targetW / targetH;
   if (Math.abs(src - tgt) / tgt < 0.002) return { x: 0, y: 0, width: sourceW, height: sourceH, kept: 1, trims: 'none' };
   if (src > tgt) {
     const w = Math.round(sourceH * tgt);
-    return { x: Math.round((sourceW - w) / 2), y: 0, width: w, height: sourceH, kept: w / sourceW, trims: 'left_right' };
+    return { x: Math.round((sourceW - w) * positionAlong(position?.x)), y: 0, width: w, height: sourceH, kept: w / sourceW, trims: 'left_right' };
   }
   const h = Math.round(sourceW / tgt);
-  return { x: 0, y: Math.round((sourceH - h) / 2), width: sourceW, height: h, kept: h / sourceH, trims: 'top_bottom' };
+  return { x: 0, y: Math.round((sourceH - h) * positionAlong(position?.y)), width: sourceW, height: h, kept: h / sourceH, trims: 'top_bottom' };
+}
+
+/** Centre crop of a width×height source to the target aspect (targetW/targetH). */
+export function centreCrop(sourceW: number, sourceH: number, targetW: number, targetH: number): CropBox {
+  return positionedCrop(sourceW, sourceH, targetW, targetH, null);
 }
 
 export const mmToPx = (mm: number, dpi = PRINT_DPI) => Math.round((mm / 25.4) * dpi);
@@ -123,13 +146,13 @@ export interface PrintPlan {
 /**
  * Plan the print file for one product from one source image.
  */
-export function planPrint(source: { width: number; height: number }, productWidthCm: number, productHeightCm: number, opts: { bleedMm?: number; dpi?: number } = {}): PrintPlan {
+export function planPrint(source: { width: number; height: number }, productWidthCm: number, productHeightCm: number, opts: { bleedMm?: number; dpi?: number; position?: CropPosition | null } = {}): PrintPlan {
   const dpi = opts.dpi ?? PRINT_DPI;
   const bleedMm = opts.bleedMm ?? 0;
   const size = printSizeFor(productWidthCm, productHeightCm, source);
   const outW = size.widthMm + 2 * bleedMm;
   const outH = size.heightMm + 2 * bleedMm;
-  const crop = centreCrop(source.width, source.height, outW, outH);
+  const crop = positionedCrop(source.width, source.height, outW, outH, opts.position);
   const effectiveDpi = Math.round(Math.min(crop.width / (outW / 25.4), crop.height / (outH / 25.4)));
 
   const srcOrientation = orientationOf(source.width, source.height);

@@ -4,13 +4,14 @@
  * Lines are always listed by size, then dogs before cats, then breed (sortTradeLines).
  *
  *   stallSales()   what sold at the stalls in a period (stall_print_<size> order lines), to replace
- *   linePrint()    the print-ready file for a line: the design centre-cropped to the size, exact
+ *   linePrint()    the print-ready file for a line: the design cropped to the size at its print crop position (centre unless set), exact
  *                  finished size at 300 dpi, no bleed or crop marks (the printer's spec), sRGB JPG
  *                  (AI-upscaled by Cloudinary when the design is too small for the size)
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { cloudinaryService } from '@/lib/cloudinary';
-import { planPrint, planUpscale, PRINT_DPI, DPI_MIN, DPI_OK } from '@/lib/print/print-geometry';
+import { planPrint, planUpscale, PRINT_DPI, DPI_MIN, DPI_OK, type CropPosition } from '@/lib/print/print-geometry';
+import { loadPrintCrops } from '@/lib/print/print-crop-server';
 
 export type TradeSize = 'S' | 'M' | 'L' | 'XL';
 /** Foamex sizes (cm, short × long side); turned to match each design's orientation */
@@ -50,9 +51,11 @@ export async function stallSales(supabase: SupabaseClient, from: string, to: str
 }
 
 /** Title and thumbnail of each design */
-export interface DesignInfo { title: string; thumb: string | null; publicId: string | null; breed: string | null; animal: string | null }
+export interface DesignInfo { title: string; thumb: string | null; publicId: string | null; breed: string | null; animal: string | null;
+  /** Where its print crops sit (null = centre, or not loaded: see designInfo opts.crops) */
+  crop: CropPosition | null }
 
-export async function designInfo(supabase: SupabaseClient, ids: string[]): Promise<Map<string, DesignInfo>> {
+export async function designInfo(supabase: SupabaseClient, ids: string[], opts: { crops?: boolean } = {}): Promise<Map<string, DesignInfo>> {
   const out = new Map<string, DesignInfo>();
   const breedIds = new Map<string, string>();
   const cloud = process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
@@ -65,6 +68,7 @@ export async function designInfo(supabase: SupabaseClient, ids: string[]): Promi
         publicId: d.cloudinary_public_id,
         breed: null,
         animal: null,
+        crop: null,
       });
       if (d.breed_id) breedIds.set(d.id, d.breed_id);
     }
@@ -80,6 +84,13 @@ export async function designInfo(supabase: SupabaseClient, ids: string[]): Promi
     const d = out.get(imageId);
     const b = names.get(breedId);
     if (d && b) { d.breed = b.name; d.animal = b.animal; }
+  }
+  if (opts.crops) {
+    const crops = await loadPrintCrops(supabase, Array.from(out.keys()));
+    for (const [imageId, crop] of Array.from(crops.entries())) {
+      const d = out.get(imageId);
+      if (d) d.crop = crop;
+    }
   }
   return out;
 }
@@ -131,9 +142,9 @@ export interface LinePrint {
 }
 
 /** The print-ready file for a design at a size */
-export function linePrint(publicId: string, source: { width: number; height: number }, size: TradeSize): LinePrint {
+export function linePrint(publicId: string, source: { width: number; height: number }, size: TradeSize, position?: CropPosition | null): LinePrint {
   const s = TRADE_SIZES[size];
-  const plan = planPrint(source, s.w, s.h);   // no bleed: the printer doesn't want any
+  const plan = planPrint(source, s.w, s.h, { position });   // no bleed: the printer doesn't want any
   const maxMp = Number(process.env.CLOUDINARY_MAX_TRANSFORM_MP) || 25;
   const upscale = planUpscale(plan, maxMp);
   const finalDpi = upscale
