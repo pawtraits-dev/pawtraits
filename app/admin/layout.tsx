@@ -75,6 +75,7 @@ const navigationSections = [
       { name: 'Variation Batches', href: '/admin/variation-batches', icon: Layers },
       { name: 'Collections', href: '/admin/collections', icon: Layers },
       { name: 'Captions', href: '/admin/collections/captions', icon: Award },
+      { name: 'Compound designs', href: '/admin/compound', icon: Layers },
       { name: 'Quizzes', href: '/admin/quizzes', icon: Sparkles },
       { name: 'Catalogue checks', href: '/admin/catalogue-checks', icon: Eye },
     ]
