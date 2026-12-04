@@ -159,10 +159,10 @@ Pawcasso paints a kept pet photo into new designs and emails the offer in rounds
 
 ## Compound designs (templates with chosen words)
 Templates that combine painted pet pictures with words the customer chooses (Mugshot, Wanted poster). Foundation only so far: data, types, switch and tolerant loaders.
-- **Logic:** `lib/compound/types.ts`, `lib/compound/read.ts`, `lib/compound/server.ts`
+- **Logic:** `lib/compound/types.ts`, `lib/compound/read.ts`, `lib/compound/server.ts`, `lib/compound/values.ts`, `lib/compound/patch.ts`, `lib/compound/definition.ts`, `lib/compound/layout.ts` (text measurer passed in), `lib/compound/spec.ts`, `lib/compound/starters.ts`
 - **Tables:** `compound_templates`, `compound_template_versions`, `compound_choice_lists`, `image_catalog` (`compound`), `order_items` (`render_spec`)
 - **Settings:** `compound_designs_enabled`
-- **Tests:** `scripts/test-compound-data.ts`
+- **Tests:** `scripts/test-compound-data.ts`, `scripts/test-compound.ts`
 - **Migration(s):** `db/migrations/2026-12-04-compound-designs.sql`
 - **Watch out:** Off until `compound_designs_enabled` is on and a template is live. Reads of the new tables and columns go through `isCompoundMissing` so nothing breaks before the migration is run. Compound designs carry the `compound-design` tag.
 

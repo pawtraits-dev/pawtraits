@@ -1,0 +1,327 @@
+// Run: npx tsx scripts/test-compound.ts   (no network)
+import { validateDefinition, validateOverrides } from '../lib/compound/definition';
+import { applyPatch, resolveLayouts } from '../lib/compound/patch';
+import { applyCase, fillContent, formatLongUpperDate, validateValues } from '../lib/compound/values';
+import { layoutSpec, minPxFor, shapeCanvas, type DrawOp, type LayoutResult, type TextMeasurer } from '../lib/compound/layout';
+import { buildRenderSpec, customerFitMessage, fitProblems, specHash, stableStringify } from '../lib/compound/spec';
+import { NEWSPAPER_FIXTURE, STARTER_TEMPLATES } from '../lib/compound/starters';
+import type { ChoiceList, DesignCompound, RenderSpec, Shape, SlotPicture, TemplateDefinition } from '../lib/compound/types';
+
+let pass = 0, fail = 0;
+const ok = (name: string, cond: boolean, extra?: unknown) => { if (cond) pass++; else { fail++; console.log('FAIL', name, extra ?? ''); } };
+const near = (a: number, b: number, tol = 1) => Math.abs(a - b) <= tol;
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+
+const fake: TextMeasurer = {
+  measure: (text, _font, size) => ({ width: 0.6 * size * text.length, ascent: 0.7 * size, descent: /[gjpqy,]/.test(text) ? 0.2 * size : 0 }),
+};
+const list = (key: string, options: string[]): ChoiceList => ({ key, label: key, options, maxLength: 40 });
+const LISTS: ChoiceList[] = [
+  list('charges', ['SNACK THIEF', 'SOFA HOG', 'SOCK BANDIT']),
+  list('rewards', ['ONE BISCUIT', 'TWO BISCUITS', '$5 & A BELLY RUB', 'NO QUESTIONS ASKED']),
+  list('headlines', ['{name} TERRORISES LOCAL SQUIRRELS', '{name} DENIES ALL KNOWLEDGE OF MISSING SAUSAGES']),
+];
+const starter = (key: string): TemplateDefinition => clone(STARTER_TEMPLATES.find(t => t.key === key)!.definition);
+const withPaper = (def: TemplateDefinition): TemplateDefinition => {
+  const d = clone(def);
+  const bg = d.layouts['2:3'].background;
+  if (bg && bg.kind === 'image') bg.publicId = 'test/paper';
+  return d;
+};
+const NOW = new Date('2026-12-04T12:00:00Z');
+const pics = (def: TemplateDefinition, w: number, h: number): SlotPicture[] => def.slots.map(s => ({ slot: s.id, publicId: `test/${s.id}`, width: w, height: h }));
+function specFor(def: TemplateDefinition, raw: Record<string, unknown>, w: number, h: number, overrides?: DesignCompound['overrides']): RenderSpec {
+  const v = validateValues(def, LISTS, raw, NOW);
+  if (!v.ok) throw new Error('values: ' + JSON.stringify(v.errors));
+  return buildRenderSpec({ template: { id: 't', key: 'k' }, versionId: 'v', definition: def, designId: 'd', overrides, values: v.values, slots: pics(def, w, h) });
+}
+const run = (spec: RenderSpec, shape: Shape, bleed?: number): LayoutResult => {
+  const c = shapeCanvas(shape, shape === '2:3' ? 2688 : 2688);
+  return layoutSpec(spec, { shape, width: c.width, height: c.height, bleed }, fake);
+};
+const texts = (r: LayoutResult, id: string) => r.ops.filter((o): o is Extract<DrawOp, { op: 'text' }> => o.op === 'text' && o.id === id);
+const pictures = (r: LayoutResult) => r.ops.filter((o): o is Extract<DrawOp, { op: 'picture' }> => o.op === 'picture');
+const errs = (r: ReturnType<typeof validateDefinition>) => (r.ok ? [] : r.errors);
+
+// 1. validateDefinition
+for (const t of STARTER_TEMPLATES) {
+  const r = validateDefinition(t.definition, ['charges', 'rewards']);
+  ok(`starter ${t.key} is valid`, r.ok, errs(r));
+}
+ok('starter with empty background gives the warning', (() => { const r = validateDefinition(starter('wanted'), ['charges', 'rewards']); return r.ok && r.warnings.includes('No background picture yet'); })());
+ok('starter with a background picture has no warning', (() => { const r = validateDefinition(withPaper(starter('wanted')), ['charges', 'rewards']); return r.ok && r.warnings.length === 0; })());
+ok('newspaper fixture is valid', validateDefinition(NEWSPAPER_FIXTURE, ['headlines']).ok, errs(validateDefinition(NEWSPAPER_FIXTURE, ['headlines'])));
+ok('missing choice list is named', errs(validateDefinition(starter('wanted'), [])).some(e => e.includes('charges')));
+const bad = (name: string, edit: (d: any) => void, needle?: string) => {
+  const d = starter('wanted'); edit(d);
+  const e = errs(validateDefinition(d, ['charges', 'rewards']));
+  ok(name, e.length > 0 && (!needle || e.some(x => x.includes(needle))), e);
+};
+bad('duplicated id', d => { d.layouts['2:3'].layers[0].items[1].cells[0].id = 'wanted'; }, 'used twice');
+bad('unknown placeholder', d => { d.layouts['2:3'].layers[0].items[2].content = '{nmae_1}'; }, 'nmae_1');
+bad('frame slot:pet9', d => { d.layouts['2:3'].layers[0].frame = 'slot:pet9'; }, 'pet9');
+bad('second picture row', d => { d.layouts['2:3'].layers[0].items.push({ id: 'photos2', type: 'row', gap: 0, cells: [{ id: 'p2', type: 'picture', slot: 'pet1', width: 0.3, aspect: 0.8 }] }); }, 'only one row');
+bad('size.max 0.9', d => { d.layouts['2:3'].layers[0].items[0].size.max = 0.9; }, 'size.max');
+bad('slot with no name variable', d => { d.variables = d.variables.filter((v: any) => v.kind !== 'name'); }, 'name variable');
+bad('shapes without 2:3', d => { d.shapes = ['3:4']; }, '2:3');
+bad('3:4 patch naming an unknown id', d => { d.layouts['3:4'] = { items: { nope: { width: 0.5 } } }; }, 'nope');
+bad('five slots', d => { d.slots = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, label: id })); }, 'slots');
+bad('spot_colour before duotone', d => { d.layouts['2:3'].layers[0].items[1].cells[0].effects = [d.layouts['2:3'].layers[0].items[1].cells[0].effects[1]]; }, 'duotone');
+bad('unknown colour', d => { d.layouts['2:3'].layers[0].items[0].colour = 'nope'; }, 'colour');
+bad('slot never drawn', d => { d.slots.push({ id: 'pet2', label: 'x' }); d.variables.push({ key: 'name_2', kind: 'name', label: 'x', maxLength: 10, slot: 'pet2' }); }, 'never draws');
+bad('background fit', d => { d.layouts['2:3'].background.fit = 'tile'; }, 'fit');
+ok('3:4 patch that breaks the layout is reported', (() => { const d = starter('wanted'); d.layouts['3:4'] = { items: { wanted: { size: { max: 0.9 } } } }; return errs(validateDefinition(d, ['charges', 'rewards'])).some(e => e.startsWith('layouts.3:4')); })());
+ok('overrides: valid and invalid', (() => {
+  const d = starter('wanted');
+  return validateOverrides(d, { all: { items: { poster: { box: { h: 0.8 } } } } }).length === 0
+    && validateOverrides(d, { all: { items: { nope: {} } } }).length > 0
+    && validateOverrides(d, { '4:5': {} }).length > 0
+    && validateOverrides(d, { '2:3': { items: { name: { size: { max: 0.9 } } } } }).length > 0
+    && validateOverrides(d, undefined).length === 0;
+})());
+
+// 2. patches
+{
+  const d = withPaper(starter('wanted'));
+  const base = d.layouts['2:3'];
+  const p = applyPatch(base, { items: { poster: { box: { y: 0.1 }, id: 'zzz', type: 'picture' } } });
+  const st: any = p.layers[0];
+  ok('patch merges box key by key', st.box.y === 0.1 && st.box.x === 0 && st.box.w === 1 && st.box.h === 0.88);
+  ok('patch never changes id or type', st.id === 'poster' && st.type === 'stack');
+  ok('patch does not alter the original', (base.layers[0] as any).box.y === 0.06);
+  ok('background null', applyPatch(base, { background: null }).background === null);
+  ok('background merges', (applyPatch(base, { background: { fit: 'cover' } }).background as any).fit === 'cover' && (applyPatch(base, { background: { fit: 'cover' } }).background as any).publicId === 'test/paper');
+  ok('background object used when layout has none', (applyPatch(starter('mugshot').layouts['2:3'], { background: { kind: 'colour', colour: '#000000' } }).background as any)?.kind === 'colour');
+  const cell: any = (applyPatch(base, { items: { photo1: { width: 0.4, focus: { y: 0.1 } } } }).layers[0] as any).items[1].cells[0];
+  ok('row cell patched by id', cell.width === 0.4 && cell.focus.y === 0.1 && cell.focus.x === 0.5);
+  ok('safe merged', applyPatch(base, { safe: { top: 0.1 } }).safe.top === 0.1 && applyPatch(base, { safe: { top: 0.1 } }).safe.left === 0.03);
+  ok('unknown patch id ignored', JSON.stringify(applyPatch(base, { items: { nothing: { width: 1 } } })) === JSON.stringify(base));
+  const d2 = clone(d);
+  d2.layouts['3:4'] = { items: { poster: { box: { y: 0.01 } }, wanted: { size: { max: 0.1 } } } };
+  const r = resolveLayouts(d2, { all: { items: { poster: { box: { y: 0.02 } } } }, '3:4': { items: { poster: { box: { y: 0.03 } } } } });
+  ok('resolve order: template, design all, design shape', (r['2:3']!.layers[0] as any).box.y === 0.02 && (r['3:4']!.layers[0] as any).box.y === 0.03 && (r['3:4']!.layers[0] as any).items[0].size.max === 0.1 && (r['3:4']!.layers[0] as any).items[0].size.minPt === 24);
+  ok('resolve: template 3:4 patch alone', (resolveLayouts(d2)['3:4']!.layers[0] as any).box.y === 0.01 && (resolveLayouts(d2)['2:3']!.layers[0] as any).box.y === 0.06);
+}
+
+// 3. validateValues
+{
+  const d = starter('wanted');
+  const v = (raw: Record<string, unknown>, now = NOW, def = d, lists = LISTS) => validateValues(def, lists, raw, now);
+  const good = v({ name_1: 'daisy', charge: 'SNACK THIEF', reward: 'ONE BISCUIT' }) as any;
+  ok('daisy becomes Daisy', good.ok && good.values.name_1 === 'Daisy');
+  ok('Sir Wigglesworth accepted', (v({ name_1: 'Sir Wigglesworth' }) as any).ok);
+  ok('17 letters is a name error', (v({ name_1: 'abcdefghijklmnopq' }) as any).errors?.name_1?.startsWith('Please check the name'));
+  ok('rude word is an error', (v({ name_1: 'Shit' }) as any).errors?.name_1?.startsWith('Please check the name'));
+  ok('R2D2 is an error', !!(v({ name_1: 'R2D2' }) as any).errors?.name_1);
+  ok('missing name', (v({}) as any).errors.name_1 === 'Please add your pet’s name.' && (v({ name_1: '   ' }) as any).errors.name_1 === 'Please add your pet’s name.');
+  ok('braces in a name are never accepted', !!(v({ name_1: 'Da{date}sy' }) as any).errors?.name_1 && !!(v({ name_1: '{name}' }) as any).errors?.name_1);
+  ok('charge missing gives the default', (v({ name_1: 'Daisy' }) as any).values.charge === 'SNACK THIEF');
+  ok('SOFA HOG accepted', (v({ name_1: 'Daisy', charge: 'SOFA HOG' }) as any).values.charge === 'SOFA HOG');
+  ok('two spaces is a choice error', (v({ name_1: 'Daisy', charge: 'SOFA  HOG' }) as any).errors.charge === 'Please pick one of the choices.');
+  ok('missing list is a _design error', (v({ name_1: 'Daisy' }, NOW, d, LISTS.filter(l => l.key !== 'charges')) as any).errors._design === 'This design isn’t available just now.');
+  ok('unknown keys ignored', (v({ name_1: 'Daisy', bogus: 'x' }) as any).ok && !('bogus' in (v({ name_1: 'Daisy', bogus: 'x' }) as any).values));
+  const np = NEWSPAPER_FIXTURE;
+  ok('date is computed, not taken from raw', (validateValues(np, LISTS, { name_1: 'Daisy', date: 'x' }, NOW) as any).values.date === 'FRIDAY 4 DECEMBER 2026');
+  ok('date in London time across midnight', formatLongUpperDate(new Date('2026-06-30T23:30:00Z')) === 'WEDNESDAY 1 JULY 2026');
+}
+
+// 4. fillContent
+{
+  const vals = { name_1: 'Daisy', charge: 'SNACK THIEF', date: 'FRIDAY 4 DECEMBER 2026', headline: '{name} TERRORISES LOCAL SQUIRRELS' };
+  ok('fill charge', fillContent('NOTORIOUS {charge}', vals).text === 'NOTORIOUS SNACK THIEF');
+  ok('{name} alias', fillContent('Hi {name}', vals).text === 'Hi Daisy');
+  ok('option holding {name}', fillContent('{headline}', vals).text === 'Daisy TERRORISES LOCAL SQUIRRELS');
+  const u = fillContent('A {nope} B', vals);
+  ok('unknown removed and listed, spaces collapsed', u.text === 'A B' && u.unknown.length === 1 && u.unknown[0] === 'nope');
+  ok('applyCase', applyCase('Daisy', 'upper') === 'DAISY' && applyCase('Daisy', 'none') === 'Daisy' && applyCase('Daisy') === 'Daisy');
+}
+
+// 5. wanted single 2:3
+{
+  const d = withPaper(starter('wanted'));
+  const spec = specFor(d, { name_1: 'daisy', charge: 'SNACK THIEF', reward: 'ONE BISCUIT' }, 960, 1200);
+  const r = run(spec, '2:3');
+  ok('wanted: no problems', r.problems.length === 0, r.problems);
+  const kinds = r.ops.map(o => o.op);
+  const firstInk = kinds.findIndex(k => k === 'text' || k === 'line' || k === 'stroke-rect');
+  ok('op order: background, picture, then ink', kinds[0] === 'background' && kinds[1] === 'picture' && firstInk === 2 && kinds.slice(2).every(k => k !== 'background' && k !== 'picture' && k !== 'fill'), kinds);
+  const pic = pictures(r)[0];
+  ok('picture aspect 0.8', near(pic.dest.w / pic.dest.h, 0.8, 0.01));
+  ok('picture no wider than 0.58 of content', pic.dest.w <= 0.58 * r.content.w + 0.01);
+  ok('WANTED is above the picture', r.inkBoxes.wanted.y + r.inkBoxes.wanted.h <= pic.dest.y);
+  const lastInk = r.inkBoxes.footer;
+  const top = r.inkBoxes.wanted.y, bottom = lastInk.y + lastInk.h;
+  const B = { y: r.content.y + 0.06 * r.content.h, h: 0.88 * r.content.h };
+  ok('stack is centred in its box', near((top + bottom) / 2, B.y + B.h / 2, 1.5), [(top + bottom) / 2, B.y + B.h / 2]);
+  ok('two plates', r.plates.length === 2 && r.plates.map(p => p.colour).sort().join() === '#1c1008,#7a160e', r.plates);
+  ok('colours resolved to hex', r.ops.every(o => o.op === 'fill' ? /^#[0-9a-f]{6}$/.test(o.colour) : true) && pictures(r)[0].effects.every(e => e.type === 'vignette' || (/^#/.test(e.black) && /^#/.test(e.white))));
+  ok('spot mid resolved from the accent colour', (pictures(r)[0].effects[1] as any).mid === '#7a160e');
+  ok('name is upper case', texts(r, 'name')[0].text === 'DAISY');
+  ok('border stroke exists', r.ops.some(o => o.op === 'stroke-rect'));
+}
+
+// 6. wanted pair 2:3
+{
+  const d = withPaper(starter('wanted-pair'));
+  const spec = specFor(d, { name_1: 'Daisy', name_2: 'Sir Wigglesworth', charge: 'SNACK THIEF', reward: 'ONE BISCUIT' }, 960, 1200);
+  const r = run(spec, '2:3');
+  ok('pair: no problems', r.problems.length === 0, r.problems);
+  const [a, b] = pictures(r);
+  ok('pair: equal heights', near(a.dest.h, b.dest.h, 0.01));
+  const mid = r.content.x + r.content.w / 2, off = 0.225 * r.content.w;
+  ok('pair: centres', near(a.dest.x + a.dest.w / 2, mid - off) && near(b.dest.x + b.dest.w / 2, mid + off), [a.dest, b.dest, mid, off]);
+  const n1 = texts(r, 'name1')[0], n2 = texts(r, 'name2')[0];
+  ok('pair: names on one baseline', near(n1.baseline, n2.baseline, 0.01));
+  ok('pair: long name smaller', n2.sizePx < n1.sizePx);
+  ok('pair: long name not too small', !r.problems.some(p => p.code === 'too_small'));
+  ok('pair: charge text', texts(r, 'charge')[0].text === 'THE SNACK THIEF GANG');
+}
+
+// 7. flex (the brief said box.h 0.5; with minHeight 0.25 that leaves too little room, so 0.8 is used for the shrinking case)
+{
+  const d = withPaper(starter('wanted'));
+  const base = run(specFor(d, { name_1: 'Daisy' }, 960, 1200), '2:3');
+  const r5 = run(specFor(d, { name_1: 'Daisy' }, 960, 1200, { all: { items: { poster: { box: { h: 0.8 } } } } }), '2:3');
+  ok('flex: picture shrinks, no problem', r5.problems.length === 0 && pictures(r5)[0].dest.h < pictures(base)[0].dest.h, r5.problems);
+  const r3 = run(specFor(d, { name_1: 'Daisy' }, 960, 1200, { all: { items: { poster: { box: { h: 0.3 } } } } }), '2:3');
+  ok('flex: no_room on photos', r3.problems.some(p => p.code === 'no_room' && p.itemId === 'photos'), r3.problems);
+}
+
+// 8. wanted 3:4
+{
+  const d = withPaper(starter('wanted'));
+  const r = run(specFor(d, { name_1: 'Daisy' }, 960, 1200), '3:4');
+  ok('3:4: canvas 2016x2688', r.canvas.width === 2016 && r.canvas.height === 2688);
+  const bgOp: any = r.ops[0];
+  ok('3:4: background covers canvas', bgOp.op === 'background' && bgOp.rect.x === 0 && bgOp.rect.w === 2016 && bgOp.rect.h === 2688 && bgOp.crop === null);
+  ok('3:4: content width 0.88 of canvas', near(r.content.w, 0.88 * 2016, 0.01));
+  ok('3:4: no problems', r.problems.length === 0, r.problems);
+}
+
+// 9. mugshot
+{
+  const d = starter('mugshot');
+  const spec = specFor(d, { name_1: 'Daisy', charge: 'SNACK THIEF' }, 687, 1024);
+  const r = layoutSpec(spec, { shape: '2:3', width: 683, height: 1024 }, fake);
+  const photo = pictures(r)[0];
+  const s = photo.dest.w / photo.crop.w;
+  const frame = { x: photo.dest.x - photo.crop.x * s, y: photo.dest.y - photo.crop.y * s, w: 687 * s, h: 1024 * s };
+  ok('mugshot: no problems', r.problems.length === 0, r.problems);
+  ok('mugshot: name ink top at 0.708 of the slot frame', near(r.inkBoxes.name.y, frame.y + 0.708 * frame.h, 1), [r.inkBoxes.name.y, frame.y + 0.708 * frame.h]);
+  const board = ['name', 'rule', 'charge_label', 'charge'].map(k => r.inkBoxes[k]);
+  ok('mugshot: board ink between 0.27 and 0.72', board.every(b => b.x >= frame.x + 0.27 * frame.w - 1 && b.x + b.w <= frame.x + 0.72 * frame.w + 1));
+  ok('mugshot: photo is a bleed picture covering the canvas', photo.dest.w === 683 && photo.dest.h === 1024 && photo.dest.x === 0);
+  for (const nm of ['Daisy', 'Sir Wigglesworth']) {
+    const sp = specFor(d, { name_1: nm, charge: 'SNACK THIEF' }, 687, 1024);
+    const r34 = layoutSpec(sp, { shape: '3:4', width: 768, height: 1024 }, fake);
+    ok(`mugshot 3:4 ${nm}: no safe-area problem`, !r34.problems.some(p => p.code === 'outside_safe_area'), r34.problems);
+    ok(`mugshot 3:4 ${nm}: one plate`, r34.plates.length === 1 && r34.plates[0].colour === '#f2f0ea');
+    ok(`mugshot 3:4 ${nm}: no problems`, r34.problems.length === 0, r34.problems);
+  }
+}
+
+// 10. too small
+{
+  const d = withPaper(starter('wanted'));
+  const r = run(specFor(d, { name_1: 'Daisy' }, 960, 1200, { all: { items: { name: { width: 0.05 } } } }), '2:3');
+  const p = r.problems.find(x => x.code === 'too_small' && x.itemId === 'name');
+  ok('narrow name is too_small', !!p, r.problems);
+  const spec = specFor(d, { name_1: 'Daisy' }, 960, 1200, { all: { items: { name: { width: 0.05 } } } });
+  ok('name message', customerFitMessage(r.problems, spec) === 'That name is too long to fit on the picture. Try a shorter one.');
+  const specC = specFor(d, { name_1: 'Daisy' }, 960, 1200, { all: { items: { charge: { width: 0.05 } } } });
+  const rc = run(specC, '2:3');
+  ok('charge too_small', rc.problems.some(x => x.code === 'too_small' && x.itemId === 'charge'), rc.problems);
+  ok('charge message', customerFitMessage(rc.problems, specC) === 'Those words don’t fit this design. Please choose another.');
+  ok('no problems gives null; other problems give the generic message', customerFitMessage([], spec) === null && customerFitMessage([{ code: 'bad_definition', message: 'x' }], spec) === 'This design isn’t available just now.');
+  ok('minPxFor', near(minPxFor(12, { shape: '2:3', width: 1792, height: 2688 }), 2688 / (30 / 2.54) * 12 / 72, 1e-9));
+}
+
+// 11. bleed
+{
+  const d = withPaper(starter('wanted'));
+  const rw = run(specFor(d, { name_1: 'Daisy' }, 960, 1200), '2:3', 20);
+  ok('bleed: canvas grows by 40', rw.canvas.width === 1792 + 40 && rw.canvas.height === 2688 + 40 && rw.trim.x === 20 && rw.trim.w === 1792);
+  ok('bleed: background covers the canvas', (rw.ops[0] as any).rect.w === 1832 && (rw.ops[0] as any).rect.h === 2728);
+  const rm = layoutSpec(specFor(starter('mugshot'), { name_1: 'Daisy' }, 687, 1024), { shape: '2:3', width: 683, height: 1024, bleed: 20 }, fake);
+  const ph = pictures(rm)[0];
+  ok('bleed: mugshot photo covers the canvas', ph.dest.x === 0 && ph.dest.y === 0 && ph.dest.w === 723 && ph.dest.h === 1064);
+}
+
+// 12. newspaper
+{
+  const spec = specFor(NEWSPAPER_FIXTURE, { name_1: 'Sir Wigglesworth', headline: '{name} DENIES ALL KNOWLEDGE OF MISSING SAUSAGES' }, 960, 1200);
+  const r = run(spec, '2:3');
+  ok('newspaper: no problems', r.problems.length === 0, r.problems);
+  ok('newspaper: headline is 2 lines', texts(r, 'headline').length === 2 && texts(r, 'headline')[0].text.startsWith('SIR'));
+  ok('newspaper: date', texts(r, 'date')[0].text === 'FRIDAY 4 DECEMBER 2026');
+  const col = texts(r, 'column');
+  const photo = pictures(r)[0];
+  ok('newspaper: column has 3+ lines inside the row', col.length >= 3 && col.every(c => c.baseline + 0.2 * c.sizePx <= photo.dest.y + photo.dest.h + 1e-6), col.length);
+  ok('newspaper: picture has a duotone', photo.effects.length === 1 && photo.effects[0].type === 'duotone');
+}
+
+// 13. specHash
+{
+  const d = withPaper(starter('wanted'));
+  const spec = specFor(d, { name_1: 'Daisy' }, 960, 1200);
+  const h = specHash(spec);
+  const reordered = JSON.parse(JSON.stringify({ layouts: spec.layouts, slots: spec.slots, colours: spec.colours, values: spec.values, designId: spec.designId, templateVersionId: spec.templateVersionId, templateKey: spec.templateKey, templateId: spec.templateId, schema: spec.schema }));
+  ok('hash: key order does not matter', specHash(reordered) === h);
+  ok('hash: one value changed', specHash({ ...spec, values: { ...spec.values, name_1: 'Dasiy' } }) !== h);
+  ok('hash: 16 lower-case hex', /^[0-9a-f]{16}$/.test(h), h);
+  ok('stableStringify sorts keys', stableStringify({ b: 1, a: { d: 1, c: [2, { z: 1, y: 2 }] } }) === '{"a":{"c":[2,{"y":2,"z":1}],"d":1},"b":1}');
+}
+
+// 14. buildRenderSpec
+{
+  const d = starter('wanted-pair');
+  const v = (validateValues(d, LISTS, { name_1: 'Daisy', name_2: 'Biscuit' }, NOW) as any).values;
+  const rev: SlotPicture[] = [{ slot: 'pet2', publicId: 'b', width: 1, height: 1 }, { slot: 'pet1', publicId: 'a', width: 1, height: 1 }];
+  const spec = buildRenderSpec({ template: { id: 't', key: 'wanted-pair' }, versionId: 'v', definition: d, designId: 'x', values: v, slots: rev });
+  ok('spec: slots in template order', spec.slots[0].slot === 'pet1' && spec.slots[1].slot === 'pet2');
+  ok('spec: both shapes', !!spec.layouts['2:3'] && !!spec.layouts['3:4'] && spec.colours.ink === '#1c1008' && spec.templateKey === 'wanted-pair');
+  let threw = false;
+  try { buildRenderSpec({ template: { id: 't', key: 'k' }, versionId: 'v', definition: d, designId: 'x', values: v, slots: [rev[1]] }); } catch (e: any) { threw = e.message === 'Missing picture for slot pet2'; }
+  ok('spec: missing slot throws', threw);
+}
+
+// 15. every charge x reward fits, pair, long name
+{
+  const d = withPaper(starter('wanted-pair'));
+  let all: unknown[] = [];
+  for (const c of LISTS[0].options) for (const w of LISTS[1].options) {
+    const spec = specFor(d, { name_1: 'Sir Wigglesworth', name_2: 'Sir Wigglesworth', charge: c, reward: w }, 960, 1200);
+    all = all.concat(fitProblems(spec, fake));
+  }
+  ok('pair: every charge and reward fits', all.length === 0, all.slice(0, 3));
+  const single = withPaper(starter('wanted'));
+  let s: unknown[] = [];
+  for (const c of LISTS[0].options) for (const w of LISTS[1].options) s = s.concat(fitProblems(specFor(single, { name_1: 'Sir Wigglesworth', charge: c, reward: w }, 960, 1200), fake));
+  ok('single: every charge and reward fits', s.length === 0, s.slice(0, 3));
+  const mug: unknown[] = [];
+  for (const c of LISTS[0].options) mug.push(...fitProblems(specFor(starter('mugshot'), { name_1: 'Sir Wigglesworth', charge: c }, 687, 1024), fake));
+  ok('mugshot: every charge fits', mug.length === 0, mug.slice(0, 3));
+}
+
+// 16. empty content
+{
+  const d = withPaper(starter('wanted'));
+  const spec = specFor(d, { name_1: 'Daisy' }, 960, 1200);
+  const full = run(spec, '2:3');
+  const spec2 = clone(spec);
+  (spec2.layouts['2:3']!.layers[0] as any).items[6].content = '{nobody}';
+  const r = run(spec2, '2:3');
+  ok('empty text makes no op', texts(r, 'footer').length === 0 && texts(full, 'footer').length === 1);
+  ok('empty text is reported as unknown variable', r.problems.some(p => p.code === 'unknown_variable' && p.itemId === 'footer'));
+  (spec2.layouts['2:3']!.layers[0] as any).items[6].content = '   ';
+  const r2 = run(spec2, '2:3');
+  ok('blank text makes no height', texts(r2, 'footer').length === 0 && r2.problems.length === 0 && r2.inkBoxes.footer === undefined);
+  ok('layout of missing layout and missing slot never throws', (() => {
+    const s3 = clone(spec); delete s3.layouts['3:4']; s3.slots = [];
+    const a = run(s3, '3:4'); const b = run(s3, '2:3');
+    return a.problems.length === 1 && b.problems.some(p => p.code === 'missing_slot');
+  })());
+}
+
+console.log(`compound engine: ${pass} passed${fail ? `, ${fail} FAILED` : ''}`);
+if (fail) process.exit(1);
