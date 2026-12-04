@@ -46,7 +46,9 @@ export async function loadCompoundForGeneration(db: SupabaseClient, catalogImage
     // A read problem must not turn a compound design into an ordinary one: decide by its tag
     return (await isCompoundDesignId(db, catalogImageId)) ? { status: 'unavailable' } : { status: 'not-compound' };
   }
-  if (design === 'missing' || design === null) return { status: 'not-compound' };
+  if (design === 'missing') return { status: 'not-compound' };
+  // No readable compound value: an ordinary design, unless it is tagged as compound (then never paint it as a plain picture)
+  if (design === null) return (await isCompoundDesignId(db, catalogImageId)) ? { status: 'unavailable' } : { status: 'not-compound' };
   try {
     if (!(await (deps.enabled ?? compoundEnabled)())) return { status: 'unavailable' };
     const template = await loadTemplate(db, design.templateId);
@@ -177,5 +179,12 @@ export async function changeCompoundValues(db: SupabaseClient, imageId: string, 
     generation_metadata: newGm,
   }).eq('id', imageId);
   if (uErr) return { ok: false, status: 500, error: 'Could not save the change' };
+  // Signed-in baskets show the new words too (guest baskets live in the browser). A failure here never fails the change.
+  try {
+    const { error: cErr } = await db.from('cart_items').update({ image_url: generatedUrl }).eq('image_id', imageId);
+    if (cErr) console.warn('basket picture update failed', imageId, cErr.message);
+  } catch (e) {
+    console.warn('basket picture update failed', imageId, e instanceof Error ? e.message : 'error');
+  }
   return { ok: true, payload: { ok: true, generated_image_url: generatedUrl, pet_name: petName, compound: compoundView(newGm, false) } };
 }

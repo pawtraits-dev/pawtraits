@@ -139,7 +139,7 @@ export function rankDesigns(input: RankInput): Pick[] {
  * publicly, a plain single-pet picture (no caption plate, words, kit or mug shape). The zodiac card is the ONE framed design an offer may contain.
  */
 export function cardCandidate(d: DesignRow): boolean {
-  return d.isPublic && d.listed && d.hasPicture && !d.customerMade && !d.caption && !d.words && !d.kit && !d.multiPet && !d.wraparound;
+  return d.isPublic && d.listed && d.hasPicture && !d.customerMade && !d.caption && !d.words && !d.kit && !d.multiPet && !d.wraparound && !d.compound;
 }
 
 /**

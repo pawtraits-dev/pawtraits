@@ -527,7 +527,7 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
         title: extractDescriptionTitle(catalogImage.description) || 'Pawtraits print', formatId: catalogImage.format?.id, themeName: catalogImage.theme?.name,
         frame: catalogImage.frame?.on ? { thumbs: catalogImage.frame.thumbs } : null,
         printCrop: catalogImage.printCrop ?? null,
-        ...(catalogImage.compound?.available ? { compound: { thumbs: catalogImage.compound.thumbs } } : {}),
+        ...(catalogImage.compound ? { compound: { thumbs: catalogImage.compound.available ? catalogImage.compound.thumbs : null } } : {}),
       };
 
   // Design page opened from a stall sticker: buy first (print in hand ticked), then the pet, other sizes, about, more like this

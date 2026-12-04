@@ -23,7 +23,7 @@ export interface PaintSlotInput {
   pet: any | null;
   promptVersion: PaintingPromptVersion;
 }
-export interface PaintedSlot { publicId: string; secureUrl: string; width: number; height: number; prompt: string; model: string; imageSize: string; likenessUsed: boolean; cropped: boolean }
+export interface PaintedSlot { publicId: string; secureUrl: string; width: number; height: number; prompt: string; model: string; imageSize: string; likenessUsed: boolean; cropped: boolean; likeness: PetLikeness | null }
 
 function uploadPng(buffer: Buffer, folder: string): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -107,6 +107,6 @@ export async function paintSlot(db: SupabaseClient, input: PaintSlotInput): Prom
   const uploaded = await uploadPng(Buffer.from(base64, 'base64'), SLOT_PAINTING_FOLDER);
   return {
     publicId: uploaded.public_id, secureUrl: uploaded.secure_url, width: uploaded.width, height: uploaded.height,
-    prompt, model: request.model, imageSize: request.config.imageConfig.imageSize, likenessUsed: !!likeness, cropped,
+    prompt, model: request.model, imageSize: request.config.imageConfig.imageSize, likenessUsed: !!likeness, cropped, likeness: likeness ?? null,
   };
 }

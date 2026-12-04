@@ -112,8 +112,8 @@ function imageRow(def: TemplateDefinition, over: Record<string, unknown> = {}, c
 
   // ---- changeCompoundValues ----
   const good = { name_1: 'Rex', name_2: 'Luna', charge: 'SOFA HOG', reward: 'TWO BISCUITS' };
-  const change = (rows: any[], orders: any[], raw: unknown, def = pair, extra: Record<string, unknown> = {}) => {
-    const db = fakeDb({ customer_custom_images: rows, order_items: orders });
+  const change = (rows: any[], orders: any[], raw: unknown, def = pair, tables: Record<string, any[]> = {}, throwOn: string[] = [], extra: Record<string, unknown> = {}) => {
+    const db = fakeDb({ customer_custom_images: rows, order_items: orders, ...tables }, { throwOn });
     return changeCompoundValues(db, 'img1', raw, depsFor(def, extra) as any).then(r => ({ r, db }));
   };
   await t('change: no row is 404', async () => {
@@ -129,7 +129,7 @@ function imageRow(def: TemplateDefinition, over: Record<string, unknown> = {}, c
     assert.deepEqual(r, { ok: false, status: 409, error: 'Your picture is not ready yet.' });
   });
   await t('change: switch off is 503', async () => {
-    const { r } = await change([imageRow(pair)], [], good, pair, { enabled: async () => false });
+    const { r } = await change([imageRow(pair)], [], good, pair, {}, [], { enabled: async () => false });
     assert.deepEqual(r, { ok: false, status: 503, error: 'This design isn’t available just now.' });
   });
   await t('change: ordered is 409 with the exact sentence', async () => {
@@ -167,7 +167,7 @@ function imageRow(def: TemplateDefinition, over: Record<string, unknown> = {}, c
   await t('change: a name too long to fit is 400 and nothing is rendered', async () => {
     renderCalls.length = 0;
     const wide: TextMeasurer = { measure: (text, _f, size) => ({ width: 40 * size * text.length, ascent: 0.7 * size, descent: 0 }) };
-    const { r, db } = await change([imageRow(pair)], [], good, pair, { measurer: wide });
+    const { r, db } = await change([imageRow(pair)], [], good, pair, {}, [], { measurer: wide });
     assert.equal(r.ok, false);
     if (!r.ok) assert.equal(r.status, 400);
     assert.equal(db.updates.length, 0);
@@ -210,14 +210,15 @@ function imageRow(def: TemplateDefinition, over: Record<string, unknown> = {}, c
   });
 
   // ---- loadCompoundForGeneration ----
-  const mk = (over: { design?: any; template?: any; version?: any } = {}) => fakeDb({
-    image_catalog: [{ id: 'd1', compound: over.design === undefined ? { schema: 1, templateId: U(1), slotSources: [U(5)], example: {} } : over.design, tags: ['compound-design'] }],
+  const mk = (over: { design?: any; template?: any; version?: any; tags?: string[] } = {}) => fakeDb({
+    image_catalog: [{ id: 'd1', compound: over.design === undefined ? { schema: 1, templateId: U(1), slotSources: [U(5)], example: {} } : over.design, tags: over.tags ?? ['compound-design'] }],
     compound_templates: [over.template === undefined ? { id: U(1), key: 'wanted', name: 'Wanted', status: 'live', current_version_id: U(2) } : over.template],
     compound_template_versions: [over.version === undefined ? { id: U(2), template_id: U(1), version: 1, definition: single, notes: null, created_at: '' } : over.version],
     compound_choice_lists: [{ key: 'charges', label: 'Charges', options: ['SNACK THIEF'], max_length: 40 }, { key: 'rewards', label: 'Rewards', options: ['ONE BISCUIT'], max_length: 40 }],
   });
   const on = { enabled: async () => true };
-  await t('load: no compound is not-compound', async () => assert.deepEqual(await loadCompoundForGeneration(mk({ design: null }), 'd1', on), { status: 'not-compound' }));
+  await t('load: no compound is not-compound', async () => assert.deepEqual(await loadCompoundForGeneration(mk({ design: null }), 'd1', on), { status: 'unavailable' }));
+  await t('load: no compound on an untagged design is not-compound', async () => assert.deepEqual(await loadCompoundForGeneration(mk({ design: null, tags: [] }), 'd1', on), { status: 'not-compound' }));
   await t('load: migration not run is not-compound', async () => {
     const db = fakeDb({ image_catalog: [{ id: 'd1', tags: [] }] }, { missing: ['image_catalog.compound'] });
     assert.deepEqual(await loadCompoundForGeneration(db, 'd1', on), { status: 'not-compound' });
@@ -262,6 +263,19 @@ function imageRow(def: TemplateDefinition, over: Record<string, unknown> = {}, c
     };
     assert.equal(plainPortrait(row), true);
     assert.equal(plainPortrait({ ...row, compound: true }), false);
+  });
+
+  await t('change: signed-in basket rows get the new picture; a basket failure does not fail the change', async () => {
+    const row = imageRow(single, {}, 0, { name_1: 'Daisy', charge: 'SNACK THIEF', reward: 'ONE BISCUIT' });
+    const cart = [{ id: 'c1', image_id: 'img1', image_url: 'old' }, { id: 'c2', image_id: 'other', image_url: 'old' }];
+    const { r, db } = await change([row], [], { name_1: 'Rex', charge: 'SNACK THIEF', reward: 'ONE BISCUIT' }, single, { cart_items: cart });
+    assert.equal(r.ok, true);
+    if (r.ok) assert.equal(cart[0].image_url, r.payload.generated_image_url);
+    assert.equal(cart[1].image_url, 'old');
+    assert.equal(db.updates.filter((u: any) => u.table === 'cart_items').length, 1);
+    const row2 = imageRow(single, {}, 0, { name_1: 'Daisy', charge: 'SNACK THIEF', reward: 'ONE BISCUIT' });
+    const bad = await change([row2], [], { name_1: 'Rex', charge: 'SNACK THIEF', reward: 'ONE BISCUIT' }, single, {}, ['cart_items']);
+    assert.equal(bad.r.ok, true);
   });
 
   console.log(`compound-customer: ${n} passed`);

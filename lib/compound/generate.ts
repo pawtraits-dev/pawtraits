@@ -10,6 +10,8 @@ import type { PetUpload, Timings } from '@/lib/customise/generate-job';
 import { cloudinaryService } from '@/lib/cloudinary';
 import { sendMetaEvent } from '@/lib/tracking/meta-capi';
 import type { MetaClient } from '@/lib/tracking/meta-request';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { PetLikeness } from '@/lib/customise/describe-pet';
 import { COMPOUND_RENDER_FOLDER, type CompoundReady } from './customer';
 import { shapeCanvas } from './layout';
 import { paintSlot } from './paint-slot';
@@ -29,6 +31,17 @@ export interface CompoundJob {
   metaClient: MetaClient | null;
   requestStarted: number;
   timings: Timings;
+}
+
+/** Merge the likeness into customer_custom_images.metadata.likeness, keeping every other key (as storeLikeness in generate-job.ts). Never throws. */
+export async function storeSlotLikeness(supabase: SupabaseClient, customImageId: string, likeness: PetLikeness): Promise<void> {
+  try {
+    const { data } = await supabase.from('customer_custom_images').select('metadata').eq('id', customImageId).maybeSingle();
+    const meta: any = (data as any)?.metadata ?? {};
+    await supabase.from('customer_custom_images').update({ metadata: { ...meta, likeness } }).eq('id', customImageId);
+  } catch (e) {
+    console.warn('storing the pet likeness failed', customImageId, e instanceof Error ? e.message : 'error');
+  }
 }
 
 /** Have Cloudinary make the watermarked preview before the phone asks; never throws */
@@ -62,6 +75,8 @@ export async function generateCompoundImage(job: CompoundJob): Promise<void> {
     pet: job.pets[i] ?? null, promptVersion,
   })));
   timings.paint = since(t);
+  // Slot 0's likeness is kept on the customisation (admin can see it). Never fails the generation.
+  if (paintings[0]?.likeness) await storeSlotLikeness(supabase, customImageId, paintings[0].likeness);
   const slotPaintings: SlotPicture[] = paintings.map((p, i) => ({ slot: definition.slots[i].id, publicId: p.publicId, width: p.width, height: p.height }));
 
   const spec = buildRenderSpec({
