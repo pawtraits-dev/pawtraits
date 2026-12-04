@@ -5,6 +5,7 @@ import { GeminiVariationService } from '@/lib/gemini-variation-service';
 import { CloudinaryImageService } from '@/lib/cloudinary';
 import { GEMINI_IMAGE_MODELS, geminiImageConfig, ratioOfImage } from '@/lib/gemini-models';
 import { generateWithUsage } from '@/lib/ai/usage';
+import { isCompoundDesignId } from '@/lib/compound/customer';
 
 // Nano Banana Pro at 2K can take 20–60 s per image
 export const maxDuration = 300;
@@ -91,6 +92,11 @@ export async function POST(request: NextRequest) {
         { error: 'One or both images too large. Maximum size is 5MB each.' },
         { status: 400 }
       );
+    }
+
+    // Compound designs (Mugshot, Wanted poster) are drawn by the words renderer, never repainted as an ordinary design
+    if (await isCompoundDesignId(supabaseServiceRole, catalogImageId)) {
+      return NextResponse.json({ error: 'This picture can’t be changed that way.' }, { status: 400 });
     }
 
     // 3. Fetch catalog image metadata

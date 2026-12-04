@@ -86,7 +86,7 @@ ok('at least 2 good pictures', !hasEnoughPictures(0) && !hasEnoughPictures(1) &&
 // ---- ranking
 const D = (id: string, over: Partial<DesignRow> = {}): DesignRow => ({
   id, variationOf: null, isOriginal: true, title: `Design ${id}`, animal: 'dog', isPublic: true, listed: true, framed: false, caption: false, words: false, kit: false,
-  multiPet: false, wraparound: false, hasPicture: true, customerMade: false, ...over,
+  multiPet: false, wraparound: false, hasPicture: true, customerMade: false, compound: false, ...over,
 });
 const input = (over: Partial<RankInput> = {}): RankInput => ({
   designs: [D('a'), D('b'), D('c'), D('d'), D('e'), D('f')], sales: [], previews: [], petBreedId: 'lab', petBreedName: 'Labrador', petAnimal: 'dog', excludeDesignIds: [], ...over,
@@ -110,7 +110,7 @@ ok('a design already previewed is left out, and so is its whole family (by origi
   && ids(rankDesigns(input({ designs: rows, sales: sales('o1', 'o2', 'o3'), excludeDesignIds: ['v1'] }))) === 'o2,o3');
 ok('framed card designs are left out', ids(rankDesigns(input({ designs: [D('a', { framed: true }), D('b')], sales: sales('a', 'b') }))) === 'b');
 ok('anything that is not a plain portrait is left out (caption plate, words, kit, several pets, mug, customer-made, hidden, link-only, no picture)',
-  ['caption', 'words', 'kit', 'multiPet', 'wraparound', 'customerMade'].every(k => ids(rankDesigns(input({ designs: [D('a', { [k]: true } as any), D('b')], sales: sales('a', 'b') }))) === 'b')
+  ['caption', 'words', 'kit', 'multiPet', 'wraparound', 'customerMade', 'compound'].every(k => ids(rankDesigns(input({ designs: [D('a', { [k]: true } as any), D('b')], sales: sales('a', 'b') }))) === 'b')
   && ids(rankDesigns(input({ designs: [D('a', { isPublic: false }), D('b', { listed: false }), D('c', { hasPicture: false }), D('d')], sales: sales('a', 'b', 'c', 'd') }))) === 'd');
 ok('plainPortrait', plainPortrait(D('a')) && !plainPortrait(D('a', { framed: true })));
 ok('the other animal is left out when the animal is known; kept when it is not', ids(rankDesigns(input({ designs: [D('a', { animal: 'cat' }), D('b', { animal: 'dog' }), D('c', { animal: null })], sales: sales('a', 'b', 'c') }))) === 'b,c'
