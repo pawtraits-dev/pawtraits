@@ -9,6 +9,8 @@ import { readFrameOverlay, type FrameCard, type FrameStyleId } from '@/lib/frame
 import type { CropPosition } from '@/lib/print/print-geometry';
 import { CUSTOM_PICTURES_USE_DESIGN_CROP } from '@/lib/print/print-crop';
 import { loadPrintCrop } from '@/lib/print/print-crop-server';
+import { readCompoundStored, readDesignCompound } from '@/lib/compound/read';
+import type { RenderSpec, Shape, SlotPicture } from '@/lib/compound/types';
 
 export interface ResolvedOrderImage {
   kind: 'catalog' | 'custom';
@@ -30,6 +32,8 @@ export interface ResolvedOrderImage {
   frame?: { card: FrameCard; style: FrameStyleId; sourceId: string } | null;
   /** Where print crops sit (the design's; null = centre). Only read when asked for (resolveOrderImage opts.printCrop). */
   printCrop?: CropPosition | null;
+  /** A compound design (Mugshot, Wanted poster): what was bought and the stored renders per shape. Null/absent for every other picture. */
+  compound?: { spec: RenderSpec; renders: Partial<Record<Shape, string>>; slotMasters?: Record<string, SlotPicture> } | null;
 }
 
 export async function resolveOrderImage(supabase: SupabaseClient, imageId: string, opts: { printCrop?: boolean } = {}): Promise<ResolvedOrderImage | null> {
@@ -45,7 +49,11 @@ export async function resolveOrderImage(supabase: SupabaseClient, imageId: strin
     const { data: fr, error: frErr } = await supabase.from('image_catalog').select('frame_overlay').eq('id', imageId).maybeSingle();
     const fo = frErr ? null : readFrameOverlay((fr as any)?.frame_overlay);
     const { applied } = fo ?? { applied: null };
+    // Tolerates the compound-designs migration not being run (error = no compound)
+    const { data: cp, error: cpErr } = await supabase.from('image_catalog').select('compound').eq('id', imageId).maybeSingle();
+    const baked = cpErr ? null : readDesignCompound((cp as any)?.compound)?.baked ?? null;
     return {
+      compound: baked ? { spec: baked.spec, renders: baked.renders } : null,
       frame: fo && applied ? { card: { title: applied.title, tagline: applied.tagline, medallion: applied.medallion }, style: fo.style, sourceId: fo.clean_public_id } : null,
       kind: 'catalog',
       id: cat.id,
@@ -65,7 +73,9 @@ export async function resolveOrderImage(supabase: SupabaseClient, imageId: strin
     .maybeSingle();
   if (custom) {
     const petSlug = (custom.pet_name || 'pet').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'pet';
+    const stored = readCompoundStored(custom.generation_metadata?.compound);
     return {
+      compound: stored ? { spec: stored.spec, renders: stored.renders, slotMasters: stored.slotMasters } : null,
       kind: 'custom',
       id: custom.id,
       cloudinaryPublicId: custom.generated_cloudinary_id,
@@ -112,6 +122,7 @@ export interface PrintFiles {
  * image isn't in Cloudinary.
  */
 export async function buildPrintFiles(img: ResolvedOrderImage, productData: any, orderId: string): Promise<PrintFiles> {
+  if (img.compound) return (await import('@/lib/compound/print')).compoundInterimFiles(img, productData, orderId);
   const widthCm = Number(productData?.width_cm), heightCm = Number(productData?.height_cm);
   // A framed card is made from the picture without the frame (the frame is drawn per shape below)
   const sourceId = img.frame ? (img.printMasterPublicId || img.frame.sourceId) : (img.printMasterPublicId || img.cloudinaryPublicId);

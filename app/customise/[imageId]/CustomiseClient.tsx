@@ -43,6 +43,9 @@ import { FrameSwitch, FrameToggle, type FrameChoiceInfo } from '@/components/cus
 import DesignQuizLink from '@/components/quiz/DesignQuizLink';
 import { collectionHref } from '@/lib/collections/href';
 import { CUSTOM_PICTURES_USE_DESIGN_CROP } from '@/lib/print/print-crop';
+import type { CustomerVariable } from '@/lib/compound/values';
+import CompoundOptions from '@/components/customise/CompoundOptions';
+import { initialValues, prefillName, sameValues, valuesReady } from '@/components/customise/compound-form';
 
 interface Pet {
   pet_id: string;
@@ -75,6 +78,8 @@ interface CatalogImage {
   caption?: { dog: CaptionText | null; cat: CaptionText | null; designAnimal: 'dog' | 'cat'; on: boolean; previews: { dog: string | null; cat: string | null } } | null;
   /** One per pet in the picture, left to right: photo N replaces slot N (multi-pet plan phase 2) */
   slots?: { label: string; breedName: string | null; animalType: 'dog' | 'cat' | null; pose: string | null }[];
+  /** Compound design (Mugshot, Wanted poster): null for every other design */
+  compound?: null | { available: false } | { available: true; slotCount: number; slotLabels: string[]; variables: CustomerVariable[]; thumbs: Partial<Record<'2:3' | '3:4', string>> };
 }
 
 interface CustomImage {
@@ -84,6 +89,8 @@ interface CustomImage {
   generated_image_url: string | null;
   frame?: { thumbs: Partial<Record<'2:3' | '3:4', string>> } | null;
   frameChoice?: FrameChoiceInfo | null;   // with or without the frame, and which they have now
+  /** A finished compound picture: its words, whether they can still change, and the buy-sheet thumbnails */
+  compound?: { values: Record<string, string>; canChange: boolean; thumbs: Partial<Record<'2:3' | '3:4', string>> } | null;
   share_token: string | null;
   /** A paid order has this portrait */
   purchased?: boolean;
@@ -186,6 +193,12 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
   // Framed cards (zodiac sign / tarot card): the frame is always on; the pet's name on the banner is optional
   const [frameName, setFrameName] = useState('');
   const [withFrame, setWithFrame] = useState(true);   // "With frame" is the default; "Without frame" makes an ordinary portrait
+  // Compound designs: the customer's words (a name per pet and the template's choices)
+  const compoundInfo = catalogImage?.compound?.available ? catalogImage.compound : null;
+  const [compoundValues, setCompoundValues] = useState<Record<string, string>>(() => initialValues(compoundInfo?.variables ?? []));
+  const [compoundDraft, setCompoundDraft] = useState<Record<string, string> | null>(null);   // the words being changed on a finished picture
+  const [updatingWords, setUpdatingWords] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [wordsPreview, setWordsPreview] = useState<string | null>(null);
   const [subjects, setSubjects] = useState<Array<{ pet: Pet | null; file: File | null; preview: string | null; warning?: string | null }>>(
     Array.from({ length: initialData?.subjectCount || 1 }, () => ({ pet: null, file: null, preview: null })));
@@ -238,6 +251,7 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
         if (data.kit?.motto) setSlogan(String(data.kit.motto).replace(/\n/g, ' '));
         if (data.caption) setCaptionOn(!!data.caption.on);
         const n = data.subjectCount || 1;
+        if (data.compound?.available) setCompoundValues(initialValues(data.compound.variables));
         setSubjects(Array.from({ length: n }, () => ({ pet: null, file: null, preview: null })));
         track.viewCustomise({ id: data.id, name: data.description?.slice(0, 80), category: data.theme?.name }, qs.get('src') || undefined);
       } catch (e: any) {
@@ -313,6 +327,7 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
     if (catalogImage?.kit && !kitName.trim() && pet.name) setKitName(pet.name.toUpperCase().replace(/[^A-Z '\-]/g, '').slice(0, 12));
     if (catalogImage?.words && !wordsName.trim() && pet.name) setWordsName(pet.name.slice(0, PET_NAME_MAX));
     if (catalogImage?.frame && !frameName.trim() && pet.name) setFrameName(pet.name.slice(0, catalogImage.frame.nameMax || 14));
+    if (compoundInfo && pet.name) setCompoundValues(prev => prefillName(prev, compoundInfo.variables, idx, pet.name));
   }
   function clearSubject(idx: number) {
     setSubjects(prev => prev.map((s, i) => (i === idx ? { pet: null, file: null, preview: null, warning: null } : s)));
@@ -335,7 +350,8 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
     return () => clearTimeout(timer);
   }, [hasWords, catalogImage?.words, wordsPhrase]);
   const frameOk = !catalogImage?.frame || !withFrame || !frameName.trim() || !!cleanPetName(frameName);
-  const allReady = subjects.length > 0 && subjects.every(s => s.pet || s.file) && kitNameOk && sloganOk && wordsOk && frameOk;
+  const compoundOk = !compoundInfo || valuesReady(compoundInfo.variables, compoundValues);
+  const allReady = subjects.length > 0 && subjects.every(s => s.pet || s.file) && kitNameOk && sloganOk && wordsOk && frameOk && compoundOk;
 
   function startCustomise() {
     setStep('photo');
@@ -421,6 +437,7 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
     if (showSlogan && sloganTouched && slogan.trim()) fd.append('slogan', slogan.trim());
     if (hasWords && wordsMode === 'name') fd.append('wordsName', wordsName.trim());
     if (catalogImage.caption) fd.append('caption', captionOn ? '1' : '0');
+    if (compoundInfo) fd.append('compound', JSON.stringify(compoundValues));
     if (catalogImage.frame && !withFrame) fd.append('frame', 'off');
     else if (catalogImage.frame && frameName.trim()) fd.append('frameName', frameName.trim());
     subjects.forEach((s, i) => {
@@ -452,6 +469,8 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
 
   function tryAgain() {
     setCustomImage(null);
+    setCompoundDraft(null);
+    setUpdateError(null);
     setRating(0);
     setSubjects(Array.from({ length: subjectCount }, () => ({ pet: null, file: null, preview: null })));
     setStep('photo');
@@ -499,14 +518,16 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
         title: customPortraitTitle(customImage.pet_name, catalogImage.theme?.displayName || catalogImage.theme?.name),
         formatId: catalogImage.format?.id, themeName: catalogImage.theme?.name,
         // The portrait's own state decides (a framed card is not a mug or phone case); before it is known, a framed design counts as framed
-        frame: customImage.frameChoice ? (customImage.frameChoice.state === 'on' ? { thumbs: customImage.frame?.thumbs ?? null } : null) : (customImage.frame ?? (catalogImage.frame?.dog || catalogImage.frame?.cat ? { thumbs: null } : null)),
+        frame: customImage.compound ? null : customImage.frameChoice ? (customImage.frameChoice.state === 'on' ? { thumbs: customImage.frame?.thumbs ?? null } : null) : (customImage.frame ?? (catalogImage.frame?.dog || catalogImage.frame?.cat ? { thumbs: null } : null)),
         printCrop: CUSTOM_PICTURES_USE_DESIGN_CROP ? (catalogImage.printCrop ?? null) : null,
+        ...(customImage.compound ? { compound: { thumbs: customImage.compound.thumbs } } : {}),
       }
     : {
         kind: 'catalog', imageId: catalogImage.id, catalogImageId: catalogImage.id, imageUrl: catalogImage.imageUrl,
         title: extractDescriptionTitle(catalogImage.description) || 'Pawtraits print', formatId: catalogImage.format?.id, themeName: catalogImage.theme?.name,
         frame: catalogImage.frame?.on ? { thumbs: catalogImage.frame.thumbs } : null,
         printCrop: catalogImage.printCrop ?? null,
+        ...(catalogImage.compound ? { compound: { thumbs: catalogImage.compound.available ? catalogImage.compound.thumbs : null } } : {}),
       };
 
   // Design page opened from a stall sticker: buy first (print in hand ticked), then the pet, other sizes, about, more like this
@@ -544,6 +565,32 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
     const r = await fetch(`/api/customers/custom-images/${customImage.id}`, { credentials: 'include', cache: 'no-store' });
     if (r.ok) { const d: CustomImage = await r.json(); if (d.generated_image_url) await preloadImage(d.generated_image_url); setCustomImage(d); }
   }
+  // Compound pictures: change the words (no new painting). The draft is a copy of the saved words until they edit it.
+  const savedWords = customImage?.compound?.values ?? null;
+  const draftWords = compoundDraft ?? savedWords;
+  const wordsVariables = compoundInfo?.variables ?? [];
+  const wordsChanged = !!savedWords && !!draftWords && !sameValues(savedWords, draftWords, wordsVariables);
+  // Until the new words have been painted, nothing can be bought (the picture would not match the words)
+  const wordsPending = wordsChanged || updatingWords;
+  async function updateWords() {
+    if (!customImage?.compound || !draftWords || !wordsChanged || !valuesReady(wordsVariables, draftWords) || updatingWords) return;
+    setUpdatingWords(true);
+    setUpdateError(null);
+    try {
+      const res = await fetch(`/api/customers/custom-images/${customImage.id}/compound`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: draftWords }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) { setUpdateError(data.error || 'We couldn’t update your picture just now. Please try again.'); return; }
+      if (data.generated_image_url) await preloadImage(data.generated_image_url);
+      setCustomImage(prev => (prev ? { ...prev, generated_image_url: data.generated_image_url, pet_name: data.pet_name, compound: data.compound } : prev));
+      setCompoundDraft(null);
+    } catch {
+      setUpdateError('We couldn’t update your picture just now. Please try again.');
+    } finally {
+      setUpdatingWords(false);
+    }
+  }
   const themeName = catalogImage.theme?.displayName || catalogImage.theme?.name;
   const breedName = catalogImage.breed?.displayName || catalogImage.breed?.name;
   const title = designTitle(catalogImage.description, 'Pawtraits design');
@@ -564,11 +611,15 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
                   <p className="mt-0.5 text-sm text-gray-600">Add a photo and Pawcasso paints your pet in, cat or dog, any breed. Then choose a size.</p>
                 </>
               )}
+              {catalogImage.compound?.available === false ? (
+                <p className="mt-3 text-sm font-medium text-gray-800">You can’t make this one with your own pet just yet.</p>
+              ) : (<>
               <button onClick={startCustomise}
                 className="mt-3 flex h-14 w-full items-center justify-center gap-2 rounded-xl bg-purple-600 text-lg font-semibold text-white shadow-sm active:scale-[0.99] transition">
                 <Camera className="h-5 w-5" /> {subjectCount > 1 ? 'Add the pets’ photos' : <>Add my pet&apos;s photo</>}
               </button>
               <p className="mt-2 text-center text-xs text-gray-500">Free preview in about a minute · no sign-up</p>
+              </>)}
             </section>
 
             <DesignQuizLink imageId={catalogImage.id} themeName={themeName} />
@@ -781,6 +832,14 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
                 </div>
               ))}
             </div>
+            {compoundInfo && (
+              <div className="mt-5 rounded-2xl border border-purple-200 bg-purple-50/50 p-4">
+                <p className="font-semibold text-gray-900">The words on the picture</p>
+                <div className="mt-3">
+                  <CompoundOptions variables={compoundInfo.variables} values={compoundValues} onChange={setCompoundValues} />
+                </div>
+              </div>
+            )}
             {hasKit && (
               <div className="mt-5 rounded-2xl border border-purple-200 bg-purple-50/50 p-4">
                 <p className="font-semibold text-gray-900">Their name and number on the shirt</p>
@@ -905,10 +964,14 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
             </p>
 
             <StickyActionBar>
+              {catalogImage.compound?.available === false ? (
+                <p className="rounded-2xl bg-gray-100 p-4 text-center text-sm text-gray-800">You can’t make this one with your own pet just yet.</p>
+              ) : (
               <button onClick={generate} disabled={!allReady || preparing}
                 className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-purple-600 text-lg font-semibold text-white shadow-lg disabled:bg-purple-300">
-                <Sparkles className="h-5 w-5" /> {allReady ? 'Create my free preview' : !subjects.every(s => s.pet || s.file) ? (subjectCount > 1 ? 'Add all photos to continue' : 'Add a photo to continue') : !kitNameOk ? 'Add their name for the shirt' : !wordsOk ? 'Add their name for the picture' : !frameOk ? 'Check the name for the card' : 'Check the words'}
+                <Sparkles className="h-5 w-5" /> {allReady ? 'Create my free preview' : !subjects.every(s => s.pet || s.file) ? (subjectCount > 1 ? 'Add all photos to continue' : 'Add a photo to continue') : !kitNameOk ? 'Add their name for the shirt' : !wordsOk ? 'Add their name for the picture' : !frameOk ? 'Check the name for the card' : !compoundOk ? (subjectCount > 1 ? 'Add each pet’s name' : 'Add your pet’s name') : 'Check the words'}
               </button>
+              )}
               <button onClick={() => setStep('choose')} className="h-10 w-full text-sm text-gray-600">Back</button>
             </StickyActionBar>
           </div>
@@ -963,13 +1026,35 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
               <ShareReferral className="mt-4" placement="custom_portrait" petName={customImage.pet_name} designId={catalogImage.id} imageUrl={customImage.generated_image_url} />
             )}
 
+            {customImage.compound && compoundInfo && draftWords && (
+              <section className="mt-4 rounded-2xl border border-purple-200 bg-white p-4" aria-labelledby="change-words-heading">
+                <h3 id="change-words-heading" className="text-lg font-bold text-gray-900">Change the words</h3>
+                <div className="mt-3">
+                  <CompoundOptions variables={wordsVariables} values={draftWords} onChange={setCompoundDraft} disabled={!customImage.compound.canChange || updatingWords} />
+                </div>
+                {!customImage.compound.canChange ? (
+                  <p className="mt-3 text-sm text-gray-700">These words can no longer be changed. Make a new picture to try other words.</p>
+                ) : (
+                  <button type="button" onClick={updateWords} disabled={!wordsChanged || !valuesReady(wordsVariables, draftWords) || updatingWords}
+                    className="mt-3 flex h-12 w-full items-center justify-center rounded-xl bg-purple-600 font-semibold text-white disabled:bg-purple-300">
+                    {updatingWords ? 'Updating your Pawtrait…' : 'Update picture'}
+                  </button>
+                )}
+                {updateError && <p role="alert" className="mt-2 text-sm text-red-700">{updateError}</p>}
+              </section>
+            )}
+
             {customImage?.frameChoice && <FrameSwitch key={`${customImage.id}:${customImage.frameChoice.state}`} imageId={customImage.id} choice={customImage.frameChoice} onChanged={refreshCustomImage} />}
 
             <StickyActionBar>
               <BasketBar />
+              {wordsPending ? (
+                <p className="rounded-2xl bg-purple-50 p-3 text-center text-sm text-purple-900">Press “Update picture” to see your new words before you buy.</p>
+              ) : (
               <button onClick={buyCustom} className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-purple-600 text-lg font-semibold text-white shadow-lg">
                 <ShoppingBag className="h-5 w-5" /> Buy this portrait
               </button>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <button onClick={tryAgain} className="flex h-11 items-center justify-center gap-1 rounded-xl border border-gray-300 text-sm font-medium text-gray-800"><RotateCcw className="h-4 w-4" /> Try another photo</button>
                 <button onClick={share} className="flex h-11 items-center justify-center gap-1 rounded-xl border border-gray-300 text-sm font-medium text-gray-800"><Share2 className="h-4 w-4" /> Share</button>
@@ -1004,7 +1089,7 @@ export default function CustomiseClient({ initialData = null, initialQuery = {},
           </div>
         )}
       </div>
-      {buyTarget && step !== 'choose' && (
+      {buyTarget && step !== 'choose' && !wordsPending && (
         <BuyOptionsSheet
           open={!!buySheet}
           onClose={() => setBuySheet(null)}
