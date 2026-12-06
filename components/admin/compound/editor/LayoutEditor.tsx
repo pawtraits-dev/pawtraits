@@ -5,11 +5,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Redo2, Undo2 } from 'lucide-react';
 import {
-  applyChanges, blocksOf, checkDoc, descendantIds, findItem, focusChanges, hasOwnChanges, moveChanges, resetItem, resizeChanges, resolved,
+  applyChanges, blocksOf, checkDoc, descendantIds, findItem, focusChanges, hasOwnChanges, moveChanges, parentOf, parentRowOf, resetItem, resizeChanges, resolved,
   type Change, type EditDoc, type Scope,
 } from '@/lib/compound/edit';
 import { planMove, replay, type Dir, type GeoOp } from '@/lib/compound/edit-geometry';
 import type { Shape } from '@/lib/compound/types';
+import { photoIsHeightLimited } from './ui-logic';
 import { MIGRATION_MESSAGE } from '../shared';
 import ArrowPad from './ArrowPad';
 import EditorCanvas from './EditorCanvas';
@@ -66,6 +67,14 @@ export default function LayoutEditor({ mode, templateId, history, slotSources, v
   const baseGeometry = sameShape ? main.geometry : null;
   const geometry = baseGeometry ? replay(baseGeometry, geoOps, main.renderedVersion) : null;
   const place = block && geometry ? geometry.places[block.id] : undefined;
+  const rowId = layout && block ? parentRowOf(layout, block.id) : null;
+  const rowItem = layout && rowId ? findItem(layout, rowId) : null;
+  // the notice is judged on the server's own picture, and only once it matches the settings shown
+  const stackId = layout && block ? parentOf(layout, block.id) : null;
+  const drawnPic = baseGeometry && main.renderedVersion === version && block ? baseGeometry.places[block.id] : undefined;
+  const drawnStack = baseGeometry && stackId ? baseGeometry.places[stackId] : undefined;
+  const heightLimited = block?.kind === 'cell-picture' && !!item && !!drawnPic && !!drawnStack && typeof item.width === 'number'
+    && photoIsHeightLimited(drawnPic.rect.w, drawnStack.rect.w, item.width);
   const hasPaper = layout?.background?.kind === 'image' && !!layout.background.contentBox;
   const problemIds = main.problems.map(p => p.itemId).filter((x): x is string => !!x);
 
@@ -231,6 +240,7 @@ export default function LayoutEditor({ mode, templateId, history, slotSources, v
             mode={mode} shape={shape} scope={scope} block={block} item={item} drawn={!!place || !geometry || !block}
             definition={doc.definition} onChanges={applyField} onResize={resize} onFocusSide={focusSide}
             onSelectParent={selectParent} onReset={reset} canReset={canReset}
+            rowId={rowId} rowGap={rowItem ? rowItem.gapAfter : undefined} heightLimited={heightLimited}
           />
         </div>
       </div>
