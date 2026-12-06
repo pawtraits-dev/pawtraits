@@ -2,7 +2,7 @@
  * Compound designs: print files for an order line (server side; the planners are pure).
  *
  * 1. At order time (compoundInterimFiles, called first thing by buildPrintFiles): an interim file, the stored render
- *    of the line's SHAPE (3:4 for Small and Large, 2:3 for Medium and Extra large) through the ordinary crop and upscale path.
+ *    of the line's SHAPE (3:4 for Small and Large, 2:3 for Medium and Extra large; 4:3 and 3:2 for a landscape design) through the ordinary crop and upscale path.
  * 2. After the payment webhook has answered (renderCompoundPrintFiles, called by finishPrintFiles): the picture is
  *    rendered again at the exact print size, so text is always sharp. Pet paintings that would print below 200 dpi
  *    are re-rendered at 4K first (customised pictures only, once per slot, stored and reused).
@@ -14,7 +14,8 @@ import type { TextMeasurer, LayoutResult, RenderTarget } from './layout';
 import { layoutSpec } from './layout';
 import { specHash } from './spec';
 import type { RenderSpec, Shape, SlotPicture } from './types';
-import { framedPrintShape } from '@/lib/frames/print';
+import { compoundShapeForSize } from './print-shape';
+import { specMasterShape, specOrientation } from './types';
 import {
   DPI_MIN, DPI_OK, PRINT_DPI, PRINT_MASTER_BELOW_DPI, SELF_PRINT_BLEED_MM, mmToPx, planPrint, planUpscale, printSizeFor,
   type PrintPlan, type UpscaleStep,
@@ -24,12 +25,11 @@ import type { PrintFiles, ResolvedOrderImage } from '@/lib/orders/order-image';
 type Compound = NonNullable<ResolvedOrderImage['compound']>;
 type Dims = { width: number; height: number };
 
-/** Which of the two shapes a product prints in: null for missing sizes, square and wide products */
-export function compoundShapeFor(productData: any): Shape | null {
+/** Which of the two shapes a product prints in (portrait: 2:3 or 3:4; landscape: 3:2 or 4:3): null for missing sizes, square and wide products */
+export function compoundShapeFor(productData: any, orientation: 'portrait' | 'landscape' = 'portrait'): Shape | null {
   const w = Number(productData?.width_cm), h = Number(productData?.height_cm);
   if (!(w > 0 && h > 0)) return null;
-  const shape = framedPrintShape(printSizeFor(w, h, 'portrait'));
-  return shape === '2:3' || shape === '3:4' ? shape : null;
+  return compoundShapeForSize(printSizeFor(w, h, orientation));
 }
 
 /** A stored render is a bare Cloudinary public id (lib/compound/generate.ts and bake.ts store `publicId`) */
@@ -50,8 +50,10 @@ export interface CompoundInterimPlan {
 export function planCompoundInterim(compound: Compound, productData: any, dims: (publicId: string) => Dims | null): CompoundInterimPlan | null {
   const widthCm = Number(productData?.width_cm), heightCm = Number(productData?.height_cm);
   if (!(widthCm > 0 && heightCm > 0)) return null;
-  const shape = compoundShapeFor(productData);
-  const sourceId = renderPublicId((shape && compound.renders[shape]) || compound.renders['2:3']);
+  const orientation = specOrientation(compound.spec), master = specMasterShape(compound.spec);
+  const derived = master === '3:2' ? '4:3' : '3:4';
+  const shape = compoundShapeFor(productData, orientation);
+  const sourceId = renderPublicId((shape && compound.renders[shape]) || compound.renders[master]);
   if (!sourceId) return null;
   const source = dims(sourceId);
   if (!source) return null;
@@ -66,7 +68,7 @@ export function planCompoundInterim(compound: Compound, productData: any, dims: 
   const inLayouts = !!shape && !!compound.spec.layouts[shape];
   const state = shape && inLayouts ? 'pending' : 'skipped';
   return {
-    sourceId, shape: shape ?? '2:3', plan, bleedPlan, upscale, bleedUpscale,
+    sourceId, shape: shape ?? master, plan, bleedPlan, upscale, bleedUpscale,
     meta: {
       version: 3,
       source: 'compound',
@@ -80,8 +82,8 @@ export function planCompoundInterim(compound: Compound, productData: any, dims: 
       ai_upscaled: !!upscale,
       final_dpi: finalDpi,
       quality: finalDpi >= DPI_OK ? 'good' : finalDpi >= DPI_MIN ? 'ok' : 'low',
-      mismatch: state === 'skipped' ? 'Not a 2:3 or 3:4 print: printed from the 2:3 picture' : plan.mismatch,
-      compound: { shape: shape ?? '2:3', state },
+      mismatch: state === 'skipped' ? `Not a ${master} or ${derived} print: printed from the ${master} picture` : plan.mismatch,
+      compound: { shape: shape ?? master, state },
     },
   };
 }
@@ -92,8 +94,9 @@ export async function compoundInterimFiles(img: ResolvedOrderImage, productData:
   const widthCm = Number(productData?.width_cm), heightCm = Number(productData?.height_cm);
   const { cloudinaryService } = await import('@/lib/cloudinary');
   // Dimensions are read first (the planner is pure): only the one render it will use
-  const shape = compoundShapeFor(productData);
-  const sourceId = renderPublicId((shape && compound.renders[shape]) || compound.renders['2:3']);
+  const master = specMasterShape(compound.spec);
+  const shape = compoundShapeFor(productData, specOrientation(compound.spec));
+  const sourceId = renderPublicId((shape && compound.renders[shape]) || compound.renders[master]);
   const known: Record<string, Dims | null> = {};
   if (sourceId && widthCm > 0 && heightCm > 0) known[sourceId] = await cloudinaryService.getSourceDimensions(sourceId);
   const p = planCompoundInterim(compound, productData, id => known[id] ?? null);
@@ -111,7 +114,7 @@ export async function compoundInterimFiles(img: ResolvedOrderImage, productData:
   const state = shape && compound.spec.layouts[shape] ? 'pending' : 'skipped';
   return {
     printUrl, selfPrintUrl: null,
-    meta: { version: 1, uncropped: true, reason: !widthCm || !heightCm ? 'product has no size' : 'source dimensions unavailable', compound: { shape: shape ?? '2:3', state } },
+    meta: { version: 1, uncropped: true, reason: !widthCm || !heightCm ? 'product has no size' : 'source dimensions unavailable', compound: { shape: shape ?? master, state } },
   };
 }
 
@@ -219,10 +222,11 @@ export async function renderCompoundPrintFiles(db: SupabaseClient, item: any, de
     const spec: RenderSpec | null = rs && rs.schema === 1 ? rs : await deps.resolveSpec(db, item.image_id);
     if (!spec) return await fail('No render spec');
     const productData = readJson(item.product_data);
-    const shape = compoundShapeFor(productData);
+    const orientation = specOrientation(spec);
+    const shape = compoundShapeFor(productData, orientation);
     if (!shape || !spec.layouts[shape]) return 'skipped';
 
-    const size = printSizeFor(Number(productData.width_cm), Number(productData.height_cm), 'portrait');
+    const size = printSizeFor(Number(productData.width_cm), Number(productData.height_cm), orientation);
     const width = mmToPx(size.widthMm), height = mmToPx(size.heightMm);
     const bleed = mmToPx(SELF_PRINT_BLEED_MM);
 
