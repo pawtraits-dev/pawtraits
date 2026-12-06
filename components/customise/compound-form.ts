@@ -1,8 +1,8 @@
 /** Compound designs, the customer's words form: pure helpers (client-safe). Brief 05b. */
-import { cleanPetName } from '@/lib/picture-words';
+import { cleanCompoundName } from '@/lib/compound/values';
 import type { CustomerVariable } from '@/lib/compound/values';
 
-export const NAME_ERROR = 'Letters only please (spaces, hyphens and apostrophes are fine), and nothing rude.';
+export const NAME_ERROR = 'Letters only please (spaces, commas, hyphens and apostrophes are fine), and nothing rude.';
 
 export function initialValues(variables: CustomerVariable[]): Record<string, string> {
   const out: Record<string, string> = {};
@@ -22,13 +22,13 @@ export function prefillName(values: Record<string, string>, variables: CustomerV
 export function nameError(variable: CustomerVariable, value: string): string {
   if (!value || !value.trim()) return '';
   if (variable.maxLength !== undefined && value.length > variable.maxLength) return NAME_ERROR;
-  return cleanPetName(value) ? '' : NAME_ERROR;
+  return cleanCompoundName(value) ? '' : NAME_ERROR;
 }
 
 export function valuesReady(variables: CustomerVariable[], values: Record<string, string>): boolean {
   return variables.every(v => {
     const val = values[v.key] ?? '';
-    if (v.kind === 'name') return !!cleanPetName(val) && (v.maxLength === undefined || val.length <= v.maxLength);
+    if (v.kind === 'name') return !!cleanCompoundName(val) && (v.maxLength === undefined || val.length <= v.maxLength);
     return (v.options ?? []).includes(val);
   });
 }
