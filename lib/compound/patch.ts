@@ -2,7 +2,7 @@
 import type { DesignCompound, Layout, LayoutPatch, Shape, TemplateDefinition } from './types';
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const MERGE_KEYS = ['box', 'size', 'focus', 'lines', 'border'];
+const MERGE_KEYS = ['box', 'size', 'focus', 'lines', 'border', 'nudge'];
 
 function patchObject(target: Record<string, unknown>, patch: Record<string, unknown>) {
   for (const k of Object.keys(patch)) {

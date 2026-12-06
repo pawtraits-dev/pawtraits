@@ -1,20 +1,22 @@
 'use client';
 
 /**
- * Admin → Compound designs → a template: name, status, the layout as JSON with a live preview,
- * background tools, version history, and "Redraw all designs". Data: /api/admin/compound/templates/<id>.
+ * Admin → Compound designs → a template: name, status, pictures for the preview, background, the visual layout
+ * editor, the layout as JSON under "Advanced", version history, and "Redraw all designs". Data: /api/admin/compound/templates/<id>.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
-import PreviewPanel from '@/components/admin/compound/PreviewPanel';
+import LayoutEditor from '@/components/admin/compound/editor/LayoutEditor';
+import { useEditHistory } from '@/components/admin/compound/editor/useEditHistory';
+import AdvancedJson from '@/components/admin/compound/AdvancedJson';
 import ValuesForm from '@/components/admin/compound/ValuesForm';
 import SlotPictures from '@/components/admin/compound/SlotPictures';
 import BackgroundChooser from '@/components/admin/compound/BackgroundChooser';
-import { exampleValues, parseJson, withBackground, withContentBox } from '@/components/admin/compound/json-edit';
+import { definitionWithBackground, definitionWithContentBox, exampleValues } from '@/components/admin/compound/json-edit';
 import { MIGRATION_MESSAGE, callApi, errorLines, jsonInit } from '@/components/admin/compound/shared';
 import type { ChoiceList, TemplateDefinition } from '@/lib/compound/types';
 
@@ -37,7 +39,8 @@ export default function TemplatePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [status, setStatus] = useState('draft');
-  const [text, setText] = useState('');
+  const ed = useEditHistory();
+  const [savedJson, setSavedJson] = useState('');
   const [notes, setNotes] = useState('');
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -56,29 +59,32 @@ export default function TemplatePage() {
     const cl: ChoiceList[] = o.ok ? (o.data.choiceLists ?? []) : [];
     setLoaded(l); setLists(cl);
     setName(l.template.name); setStatus(l.template.status);
-    setText(JSON.stringify(l.definition, null, 2));
+    ed.reset({ mode: 'template', definition: l.definition, overrides: {} });
+    setSavedJson(JSON.stringify(l.definition));
     if (!valuesSet.current) { valuesSet.current = true; setValues(exampleValues(l.definition, cl)); }
     // Slot pictures: borrow them from the first design that uses this template
     if (l.designs.length > 0) {
       const d = await callApi<any>(`/api/admin/compound/designs/${l.designs[0].id}`);
       if (d.ok && Array.isArray(d.data?.compound?.slotSources)) setSources(d.data.compound.slotSources);
     }
-  }, [id]);
+  }, [id, ed.reset]);
   useEffect(() => { load(); }, [load]);
 
-  const parsed = useMemo(() => parseJson(text), [text]);
-  const def = parsed.ok ? (parsed.value as TemplateDefinition) : (loaded?.definition ?? null);
+  const doc = ed.doc;
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const def = doc?.definition ?? null;
   const slots = def && Array.isArray(def.slots) ? def.slots : [];
-  const shapes = (def && Array.isArray(def.shapes) && def.shapes.length ? def.shapes : ['2:3']) as ('2:3' | '3:4')[];
   const slotSources = slots.map((_, i) => sources[i] ?? '');
-  const bgNow = parsed.ok ? (parsed.value as any)?.layouts?.['2:3']?.background : null;
+  const bgNow = (def as any)?.layouts?.['2:3']?.background;
   const bgPublicId: string | null = bgNow && bgNow.kind === 'image' && typeof bgNow.publicId === 'string' && bgNow.publicId ? bgNow.publicId : null;
   const ready = slotSources.length > 0 && slotSources.every(s => s.trim() !== '');
+  const unsaved = !!def && JSON.stringify(def) !== savedJson;
 
   const save = async () => {
-    if (!parsed.ok) return;
+    if (!doc) return;
     setSaving(true); setServerErrors([]);
-    const r = await callApi(`/api/admin/compound/templates/${id}`, jsonInit('PUT', { name: name.trim(), status, definition: parsed.value, notes: notes.trim() || undefined }));
+    const r = await callApi(`/api/admin/compound/templates/${id}`, jsonInit('PUT', { name: name.trim(), status, definition: doc.definition, notes: notes.trim() || undefined }));
     setSaving(false);
     if (r.unavailable) { setUnavailable(true); return; }
     if (!r.ok) { setServerErrors(errorLines(r.data)); return; }
@@ -87,27 +93,27 @@ export default function TemplatePage() {
     load();
   };
 
-  /** Finds the paper edges of a background and writes them into the given definition text. */
-  const findEdges = async (definitionText: string, publicId: string, okText = 'Paper edges found. Check the preview, then save.') => {
+  /** Finds the paper edges of a background and writes them into the document (one Undo step). */
+  const findEdges = async (publicId: string, okText = 'Paper edges found. Check the picture, then save.') => {
     setToolBusy('edges'); setToolMsg(null);
     const r = await callApi<any>('/api/admin/compound/detect-box', jsonInit('POST', { publicId }));
     setToolBusy(null);
     if (r.unavailable) { setUnavailable(true); return; }
     if (!r.ok || !r.data.box) { setToolMsg({ ok: false, text: errorLines(r.data).join(' ') }); return; }
-    try { setText(withContentBox(definitionText, r.data.box)); setToolMsg({ ok: true, text: okText }); }
+    const cur = docRef.current;
+    if (!cur) return;
+    try { ed.apply({ ...cur, definition: definitionWithContentBox(cur.definition, r.data.box) }, 'edges'); setToolMsg({ ok: true, text: okText }); }
     catch (e) { setToolMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not set the paper edges' }); }
   };
   const chooseBackground = async (bg: { publicId: string; width: number; height: number }) => {
-    let next: string;
-    try { next = withBackground(text, bg); }
+    if (!doc) return;
+    try { ed.apply({ ...doc, definition: definitionWithBackground(doc.definition, bg) }, 'background'); }
     catch (e) { setToolMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not set the background' }); return; }
-    setText(next);
-    await findEdges(next, bg.publicId, 'Background set and paper edges found. Check the preview, then save.');
+    await findEdges(bg.publicId, 'Background set and paper edges found. Check the picture, then save.');
   };
   const findEdgesNow = () => {
-    const bg = parsed.ok ? (parsed.value as any)?.layouts?.['2:3']?.background : null;
-    if (!bg || bg.kind !== 'image' || !bg.publicId) { setToolMsg({ ok: false, text: 'Use a background picture first.' }); return; }
-    findEdges(text, bg.publicId);
+    if (!bgPublicId) { setToolMsg({ ok: false, text: 'Use a background picture first.' }); return; }
+    findEdges(bgPublicId);
   };
 
   const redrawAll = async () => {
@@ -131,7 +137,7 @@ export default function TemplatePage() {
 
   if (unavailable) return <p role="alert" className="p-4 text-sm text-red-700">{MIGRATION_MESSAGE}</p>;
   if (loadError) return <div className="p-4"><p role="alert" className="text-sm text-red-700">{loadError}</p><Link className="text-sm text-purple-700 underline" href="/admin/compound">Back to Compound designs</Link></div>;
-  if (!loaded || !def) return <p className="flex items-center gap-2 p-4 text-sm text-gray-600"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>;
+  if (!loaded || !doc || !def) return <p className="flex items-center gap-2 p-4 text-sm text-gray-600"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4">
@@ -153,35 +159,36 @@ export default function TemplatePage() {
         </label>
       </section>
 
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold text-gray-900">Pictures for the preview</h2>
+        <p className="text-xs text-gray-500">Borrowed from the first design that uses this template. Choose others to try.</p>
+        <SlotPictures slots={slots} sources={sources} onChange={setSources} />
+        <ValuesForm definition={def} lists={lists} values={values} onChange={setValues} />
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-lg font-semibold text-gray-900">Background</h2>
+        <BackgroundChooser publicId={bgPublicId} onChoose={chooseBackground} onFindEdges={findEdgesNow} busy={toolBusy} />
+        {toolMsg && <p role={toolMsg.ok ? 'status' : 'alert'} className={`text-xs ${toolMsg.ok ? 'text-green-700' : 'text-red-700'}`}>{toolMsg.text}</p>}
+      </section>
+
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-gray-900">Layout</h2>
-        <textarea value={text} onChange={e => setText(e.target.value)} rows={22} spellCheck={false} aria-label="Template definition (JSON)"
-          className="w-full rounded border border-gray-300 px-2 py-1 font-mono text-xs text-gray-900" />
-        {!parsed.ok && <p role="alert" className="text-xs text-red-700">{parsed.error}</p>}
+        <p className="text-xs text-gray-500">Select a piece and use the arrow keys or the arrow buttons to move it. Changes here apply to every design made from this template once you save a new version and redraw them.</p>
+        {ready
+          ? <LayoutEditor mode="template" templateId={id} history={ed} slotSources={slotSources} values={values} choiceListKeys={lists.map(l => l.key)} />
+          : <p className="text-xs text-gray-600">Choose a picture for every pet to see the preview and edit the layout.</p>}
         {serverErrors.length > 0 && <ul role="alert" className="list-disc pl-4 text-xs text-red-700">{serverErrors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
         <div className="flex flex-wrap items-end gap-2">
           <label className="block text-xs text-gray-700">Notes
             <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="What changed" className="mt-0.5 w-72 rounded border border-gray-300 px-2 py-1 text-sm text-gray-900" />
           </label>
-          <Button size="sm" disabled={saving || !parsed.ok} onClick={save}>{saving ? 'Saving…' : 'Save as new version'}</Button>
+          <Button size="sm" disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save as new version'}</Button>
+          {unsaved && <span role="status" className="text-xs text-amber-700">Changes not saved yet</span>}
         </div>
       </section>
 
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold text-gray-900">Background tools</h2>
-        <BackgroundChooser publicId={bgPublicId} onChoose={chooseBackground} onFindEdges={findEdgesNow} busy={toolBusy} />
-        {toolMsg && <p role={toolMsg.ok ? 'status' : 'alert'} className={`text-xs ${toolMsg.ok ? 'text-green-700' : 'text-red-700'}`}>{toolMsg.text}</p>}
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-gray-900">Preview</h2>
-        <p className="text-xs text-gray-500">Pictures used for the preview (borrowed from the first design that uses this template; choose others to try).</p>
-        <SlotPictures slots={slots} sources={sources} onChange={setSources} />
-        <ValuesForm definition={def} lists={lists} values={values} onChange={setValues} />
-        {ready
-          ? <PreviewPanel templateId={id} definition={parsed.ok ? parsed.value : undefined} slotSources={slotSources} values={values} shapes={shapes} />
-          : <p className="text-xs text-gray-600">Choose a picture for every pet to see a preview.</p>}
-      </section>
+      <AdvancedJson value={doc.definition} ariaLabel="Template definition (JSON)" onUse={v => ed.apply({ ...doc, definition: v as TemplateDefinition })} />
 
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-gray-900">Version history</h2>

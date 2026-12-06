@@ -56,8 +56,16 @@ export interface TextItem {
   texture?: TextureDef;
   /** fraction of the frame height */
   gapAfter?: number;
+  /** Moves only this item after its stack is laid out; nothing else moves. Fractions of the stack's frame width (x)
+   *  and height (y), each -1..1. Absent = { x: 0, y: 0 }. Written whole by the editor. */
+  nudge?: { x: number; y: number };
 }
-export interface RuleItem { id: string; type: 'rule'; colour: ColourRef; width: number; thickness: number; texture?: TextureDef; gapAfter?: number }
+export interface RuleItem {
+  id: string; type: 'rule'; colour: ColourRef; width: number; thickness: number; texture?: TextureDef; gapAfter?: number;
+  /** Moves only this item after its stack is laid out; nothing else moves. Fractions of the stack's frame width (x)
+   *  and height (y), each -1..1. Absent = { x: 0, y: 0 }. Written whole by the editor. */
+  nudge?: { x: number; y: number };
+}
 export interface SpacerItem { id: string; type: 'spacer'; height: number }
 export interface PictureCell {
   id: string; type: 'picture'; slot: string;
@@ -67,6 +75,9 @@ export interface PictureCell {
   /** fraction of the frame height; below this the layout fails */
   minHeight?: number;
   effects?: PictureEffect[]; blend?: 'normal' | 'multiply'; border?: BorderDef;
+  /** Moves only this item after its stack is laid out; nothing else moves. Fractions of the stack's frame width (x)
+   *  and height (y), each -1..1. Absent = { x: 0, y: 0 }. Written whole by the editor. */
+  nudge?: { x: number; y: number };
 }
 export interface RowItem { id: string; type: 'row'; gap: number; cells: Array<PictureCell | TextItem>; gapAfter?: number }
 export type StackItem = TextItem | RuleItem | SpacerItem | RowItem;
