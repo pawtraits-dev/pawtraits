@@ -62,20 +62,20 @@ const item = (doc: EditDoc, shape: '2:3' | '3:4', id: string): any => findItem(r
 {
   const def = starter('wanted');
   let d = mv(tdoc(def), 'reward', '2:3', 'both', 0.01, -0.02);
-  ok('both: master nudge', eq((findItem(d.definition.layouts['2:3'], 'reward') as any).nudge, { x: 0.01, y: -0.02 }));
+  ok('both: master nudge', eq((findItem(d.definition.layouts['2:3']!, 'reward') as any).nudge, { x: 0.01, y: -0.02 }));
   ok('both: no 3:4 reward entry', !patchItems(d).reward, patchItems(d));
   ok('both: 3:4 resolved moved', eq(item(d, '3:4', 'reward').nudge, { x: 0.01, y: -0.02 }));
   ok('both: checkDoc', checkDoc(d, KEYS).length === 0, checkDoc(d, KEYS));
   ok('input untouched', eq(def, starter('wanted')));
 
   d = mv(tdoc(def), 'reward', '2:3', 'shape', 0.01, -0.02);
-  ok('2:3 only: master changes', eq((findItem(d.definition.layouts['2:3'], 'reward') as any).nudge, { x: 0.01, y: -0.02 }));
+  ok('2:3 only: master changes', eq((findItem(d.definition.layouts['2:3']!, 'reward') as any).nudge, { x: 0.01, y: -0.02 }));
   ok('2:3 only: 3:4 pinned', eq(patchItems(d).reward?.nudge, { x: 0, y: 0 }), patchItems(d));
   ok('2:3 only: 3:4 resolved unchanged', eq(item(d, '3:4', 'reward').nudge, { x: 0, y: 0 }));
   ok('2:3 only: checkDoc', checkDoc(d, KEYS).length === 0);
 
   d = mv(tdoc(def), 'reward', '3:4', 'shape', 0.01, -0.02);
-  ok('3:4 only: master unchanged', (findItem(d.definition.layouts['2:3'], 'reward') as any).nudge === undefined);
+  ok('3:4 only: master unchanged', (findItem(d.definition.layouts['2:3']!, 'reward') as any).nudge === undefined);
   ok('3:4 only: patch set', eq(patchItems(d).reward?.nudge, { x: 0.01, y: -0.02 }));
   ok('3:4 only: checkDoc', checkDoc(d, KEYS).length === 0);
   const back = mv(d, 'reward', '3:4', 'shape', -0.01, 0.02);
@@ -87,14 +87,14 @@ const item = (doc: EditDoc, shape: '2:3' | '3:4', id: string): any => findItem(r
   (m.layouts['3:4'] as any).items = { board: { box: { y: 0.6 } } };
   const mb = blockOf(m, 'board');
   const b = applyChanges(tdoc(m), '2:3', 'both', moveChanges(mb, 0, 0.03));
-  ok('both with patched 3:4: master + delta', near((findItem(b.definition.layouts['2:3'], 'board') as any).box.y, 0.738));
+  ok('both with patched 3:4: master + delta', near((findItem(b.definition.layouts['2:3']!, 'board') as any).box.y, 0.738));
   ok('both with patched 3:4: patch + delta', near(patchItems(b).board.box.y, 0.63), patchItems(b));
   ok('both with patched 3:4: untouched leaf x not written to patch', patchItems(b).board.box.x === undefined);
   ok('patched checkDoc', checkDoc(b, KEYS).length === 0);
 
   // font Both
   const f = applyChanges(tdoc(m), '2:3', 'both', setChange('name', ['font'], 'rye'));
-  ok('font both: master', (findItem(f.definition.layouts['2:3'], 'name') as any).font === 'rye');
+  ok('font both: master', (findItem(f.definition.layouts['2:3']!, 'name') as any).font === 'rye');
   ok('font both: no 3:4 leaf', patchItems(f).name === undefined, patchItems(f));
   ok('font both: 3:4 resolved', item(f, '3:4', 'name').font === 'rye');
   const f2 = applyChanges(tdoc(m), '2:3', 'shape', setChange('name', ['font'], 'rye'));
@@ -140,48 +140,48 @@ const item = (doc: EditDoc, shape: '2:3' | '3:4', id: string): any => findItem(r
   const def = starter('wanted');
   const d0 = tdoc(def);
   let d = mv(d0, 'reward', '2:3', 'both', 5, -5);
-  ok('nudge clamps at 1/-1', eq((findItem(d.definition.layouts['2:3'], 'reward') as any).nudge, { x: 1, y: -1 }));
+  ok('nudge clamps at 1/-1', eq((findItem(d.definition.layouts['2:3']!, 'reward') as any).nudge, { x: 1, y: -1 }));
   ok('nudge at the limit is skipped', eq(mv(d, 'reward', '2:3', 'both', 1, -1), d));
 
   const m = starter('mugshot');
   const edge = starter('mugshot');
-  (edge.layouts['2:3'].layers[1] as any).box = { x: 0.99, y: 0.01, w: 0.45, h: 0.26 };
+  (edge.layouts['2:3']!.layers[1] as any).box = { x: 0.99, y: 0.01, w: 0.45, h: 0.26 };
   const bx = applyChanges(tdoc(edge), '2:3', 'shape', moveChanges(blockOf(edge, 'board'), 0.5, -0.5));
-  const box = (findItem(bx.definition.layouts['2:3'], 'board') as any).box;
+  const box = (findItem(bx.definition.layouts['2:3']!, 'board') as any).box;
   ok('box x/y clamp at 0 and 1', box.x === 1 && box.y === 0, box);
 
   const nm = blockOf(def, 'footer');
   let r = applyChanges(d0, '2:3', 'shape', resizeChanges(nm, resolved(d0)['2:3']!, 100));
-  let it = findItem(r.definition.layouts['2:3'], 'footer') as any;
+  let it = findItem(r.definition.layouts['2:3']!, 'footer') as any;
   ok('text resize caps', it.size.max === 0.5 && it.width === 1, it);
   ok('text resize keeps minPt', it.size.minPt === 8);
   r = applyChanges(d0, '2:3', 'shape', resizeChanges(nm, resolved(d0)['2:3']!, 0.0001));
-  it = findItem(r.definition.layouts['2:3'], 'footer') as any;
+  it = findItem(r.definition.layouts['2:3']!, 'footer') as any;
   ok('text resize floors', it.size.max === 0.002 && it.width === 0.05, it);
   r = applyChanges(d0, '2:3', 'shape', resizeChanges(blockOf(def, 'rule'), resolved(d0)['2:3']!, 1000));
-  it = findItem(r.definition.layouts['2:3'], 'rule') as any;
+  it = findItem(r.definition.layouts['2:3']!, 'rule') as any;
   ok('rule resize caps', it.width === 1 && it.thickness === 0.05, it);
   r = applyChanges(d0, '2:3', 'shape', resizeChanges(blockOf(def, 'rule'), resolved(d0)['2:3']!, 0.0001));
-  it = findItem(r.definition.layouts['2:3'], 'rule') as any;
+  it = findItem(r.definition.layouts['2:3']!, 'rule') as any;
   ok('rule resize floors', it.width === 0.02 && it.thickness === 0.0005, it);
   const pc = blocksOf(resolved(d0)['2:3']!, def).find(b => b.id === 'photo1')!;
   r = applyChanges(d0, '2:3', 'shape', resizeChanges(pc, resolved(d0)['2:3']!, 1.1));
-  ok('cell picture width', near((findItem(r.definition.layouts['2:3'], 'photo1') as any).width, 0.638));
+  ok('cell picture width', near((findItem(r.definition.layouts['2:3']!, 'photo1') as any).width, 0.638));
 
   // picture box resize keeps centre
   const m2 = starter('mugshot');
   const pictureLayer = { id: 'extra', type: 'picture', slot: 'pet1', frame: 'canvas', box: { x: 0.2, y: 0.3, w: 0.4, h: 0.2 }, fit: 'cover' };
-  (m2.layouts['2:3'].layers as any[]).push(pictureLayer);
+  (m2.layouts['2:3']!.layers as any[]).push(pictureLayer);
   const pb = blocksOf(resolved(tdoc(m2))['2:3']!, m2).find(b => b.id === 'extra')!;
   const pr = applyChanges(tdoc(m2), '2:3', 'shape', resizeChanges(pb, resolved(tdoc(m2))['2:3']!, 1.2));
-  const nb = (findItem(pr.definition.layouts['2:3'], 'extra') as any).box;
+  const nb = (findItem(pr.definition.layouts['2:3']!, 'extra') as any).box;
   ok('picture resize keeps centre', near(nb.x + nb.w / 2, 0.4) && near(nb.y + nb.h / 2, 0.4) && near(nb.w, 0.48) && near(nb.h, 0.24), nb);
 
   // stack resize
   const dm = tdoc(m);
   const sr = applyChanges(dm, '2:3', 'shape', resizeChanges(blockOf(m, 'board'), resolved(dm)['2:3']!, 1.08));
-  const L = sr.definition.layouts['2:3'];
-  const ob = (findItem(starter('mugshot').layouts['2:3'], 'board') as any).box;
+  const L = sr.definition.layouts['2:3']!;
+  const ob = (findItem(starter('mugshot').layouts['2:3']!, 'board') as any).box;
   const nbx = (findItem(L, 'board') as any).box;
   ok('stack box scaled about centre', near(nbx.w, ob.w * 1.08) && near(nbx.h, ob.h * 1.08) && near(nbx.x + nbx.w / 2, ob.x + ob.w / 2) && near(nbx.y + nbx.h / 2, ob.y + ob.h / 2), nbx);
   ok('stack name size', near((findItem(L, 'name') as any).size.max, 0.075 * 1.08));
@@ -198,7 +198,7 @@ const item = (doc: EditDoc, shape: '2:3' | '3:4', id: string): any => findItem(r
   const wd = tdoc(def);
   const wn = applyChanges(wd, '2:3', 'shape', moveChanges(blockOf(def, 'name'), 0.1, 0.2));
   const ws = applyChanges(wn, '2:3', 'shape', resizeChanges(blockOf(def, 'poster'), resolved(wn)['2:3']!, 0.5));
-  const WL = ws.definition.layouts['2:3'];
+  const WL = ws.definition.layouts['2:3']!;
   ok('row gapAfter scaled', near((findItem(WL, 'photos') as any).gapAfter, 0.0125));
   ok('cell minHeight scaled', near((findItem(WL, 'photo1') as any).minHeight, 0.125));
   ok('nudge scaled', eq((findItem(WL, 'name') as any).nudge, { x: 0.05, y: 0.1 }));
@@ -207,15 +207,15 @@ const item = (doc: EditDoc, shape: '2:3' | '3:4', id: string): any => findItem(r
   // focus
   const mf = tdoc(m);
   const fb = blocksOf(resolved(mf)['2:3']!, m).find(b => b.id === 'photo')!;
-  const noFocus = clone(m); delete (noFocus.layouts['2:3'].layers[0] as any).focus;
+  const noFocus = clone(m); delete (noFocus.layouts['2:3']!.layers[0] as any).focus;
   const nf = tdoc(noFocus);
   const ft = applyChanges(nf, '2:3', 'shape', focusChanges(fb, 'top'));
-  ok('focus top from nothing', eq((findItem(ft.definition.layouts['2:3'], 'photo') as any).focus, { x: 0.5, y: 0.45 }));
-  const f0 = clone(m); (f0.layouts['2:3'].layers[0] as any).focus = { x: 0.5, y: 0 };
+  ok('focus top from nothing', eq((findItem(ft.definition.layouts['2:3']!, 'photo') as any).focus, { x: 0.5, y: 0.45 }));
+  const f0 = clone(m); (f0.layouts['2:3']!.layers[0] as any).focus = { x: 0.5, y: 0 };
   const same = applyChanges(tdoc(f0), '2:3', 'shape', focusChanges(fb, 'top'));
   ok('focus at 0 stays 0', eq(same, tdoc(f0)));
   const fr = applyChanges(nf, '2:3', 'shape', focusChanges(fb, 'right'));
-  ok('focus right', eq((findItem(fr.definition.layouts['2:3'], 'photo') as any).focus, { x: 0.55, y: 0.5 }));
+  ok('focus right', eq((findItem(fr.definition.layouts['2:3']!, 'photo') as any).focus, { x: 0.55, y: 0.5 }));
   ok('focus not for stack', focusChanges(blockOf(m, 'board'), 'top').length === 0);
   ok('bleed picture has no move or resize', moveChanges(fb, 0.1, 0.1).length === 0 && resizeChanges(fb, resolved(mf)['2:3']!, 1.1).length === 0);
 }
@@ -255,7 +255,7 @@ const item = (doc: EditDoc, shape: '2:3' | '3:4', id: string): any => findItem(r
   threw = false;
   try { applyChanges(doc, '2:3', 'shape', [{ id: 'reward', path: ['box'] as any, compute: () => 0.1 }]); } catch { threw = true; }
   ok('path box alone throws', threw);
-  ok('rounding to 4 places', (() => { const r = applyChanges(doc, '2:3', 'shape', setChange('reward', ['nudge'], { x: 0.123456, y: 1 / 3 })); return eq((findItem(r.definition.layouts['2:3'], 'reward') as any).nudge, { x: 0.1235, y: 0.3333 }); })());
+  ok('rounding to 4 places', (() => { const r = applyChanges(doc, '2:3', 'shape', setChange('reward', ['nudge'], { x: 0.123456, y: 1 / 3 })); return eq((findItem(r.definition.layouts['2:3']!, 'reward') as any).nudge, { x: 0.1235, y: 0.3333 }); })());
   ok('unknown id is skipped', eq(applyChanges(doc, '2:3', 'both', setChange('nope', ['font'], 'rye')), doc));
 }
 
@@ -440,7 +440,7 @@ const item = (doc: EditDoc, shape: '2:3' | '3:4', id: string): any => findItem(r
   ok('poster Bigger stays inside 0..1', box.x >= 0 && box.y >= 0 && box.x + box.w <= 1 + 1e-9 && box.y + box.h <= 1 + 1e-9, box);
   // an off-centre box cannot grow past the edge
   const off = tdoc(starter('wanted'));
-  (off.definition.layouts['2:3'].layers[0] as any).box = { x: 0.5, y: 0.5, w: 0.5, h: 0.5 };
+  (off.definition.layouts['2:3']!.layers[0] as any).box = { x: 0.5, y: 0.5, w: 0.5, h: 0.5 };
   let od = off;
   for (let i = 0; i < 4; i++) od = applyChanges(od, '2:3', 'both', resizeChanges(poster, resolved(od)['2:3']!, 1.08));
   const ob = item(od, '2:3', 'poster').box;

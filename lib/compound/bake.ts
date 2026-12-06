@@ -1,6 +1,6 @@
 /**
  * Compound designs, admin side (server only): resolving a spec for the admin pages, previews, the option check and
- * baking a catalogue design (renders the 2:3 and 3:4 pictures and creates or updates the image_catalog row).
+ * baking a catalogue design (renders the template's shapes and creates or updates the image_catalog row).
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { catalogVariants, registerCloudinaryImage } from '@/lib/catalog/register-image';
@@ -9,11 +9,12 @@ import { subjectsForSlots, withCompoundTag } from './admin-rules';
 import { validateDefinition, validateOverrides } from './definition';
 import { editorGeometry, shapeCanvas, type EditorGeometry } from './layout';
 import { encodeCanvas, loadSpecImages, nodeMeasurer, renderToCanvas } from './render-server';
+import { readDesignCompound } from './read';
 import { buildRenderSpec, fitProblems } from './spec';
 import { COMPOUND_MIGRATION, isCompoundMissing, loadChoiceLists, loadSlotSourcePictures, loadTemplate, loadTemplateVersion } from './server';
 import { CATALOGUE_LONG_PX, renderAndUpload } from './store';
 import { validateValues } from './values';
-import { COMPOUND_TAG, type ChoiceList, type DesignCompound, type Problem, type RenderSpec, type Shape, type TemplateDefinition } from './types';
+import { COMPOUND_TAG, shapeIdSuffix, specMasterShape, specOrientation, type ChoiceList, type DesignCompound, type Problem, type RenderSpec, type Shape, type TemplateDefinition } from './types';
 
 export { COMPOUND_MIGRATION };
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -110,6 +111,7 @@ export async function bakeDesign(
 
   // An existing design must exist and be a compound design
   let existing: { description: string | null; tags: string[] | null } | null = null;
+  let existingCompound: DesignCompound | null = null;
   if (input.id) {
     const { data, error } = await db.from('image_catalog').select('id, description, tags, compound').eq('id', input.id).maybeSingle();
     if (error) {
@@ -118,6 +120,7 @@ export async function bakeDesign(
     }
     if (!data || !(data as any).compound) return { ok: false, notFound: true, errors: ['That design was not found.'] };
     existing = { description: (data as any).description ?? null, tags: (data as any).tags ?? null };
+    existingCompound = readDesignCompound((data as any).compound);
   }
 
   const resolved = await resolveForAdmin(db, { templateId: input.templateId, slotSources: input.slotSources, overrides: input.overrides, values: input.example });
@@ -125,6 +128,12 @@ export async function bakeDesign(
   if (!resolved.ok) return resolved;
   const { spec, template, versionId } = resolved;
   if (versionId === 'unsaved') return { ok: false, errors: ['Save the template first.'] };
+
+  // An existing design keeps its catalogue format, so it cannot move to a template of the other orientation
+  const bakedSpec = existingCompound?.baked?.spec;
+  if (bakedSpec && isObj(bakedSpec.layouts) && specOrientation(bakedSpec) !== specOrientation(spec)) {
+    return { ok: false, errors: ['This design was made in the other orientation. Make a new design for this template.'] };
+  }
 
   const problems = fitProblems(spec, nodeMeasurer);
   if (problems.length > 0) return { ok: false, problems };
@@ -136,13 +145,13 @@ export async function bakeDesign(
   const first = srcOf.get(input.slotSources[0]);
   const subjects = subjectsForSlots(input.slotSources.map(id => (srcOf.get(id)?.breed_id as string | null) ?? null));
 
-  // Format for a new design: the active Portrait 2:3 with the lowest sort order
+  // Format for a new design: the active Portrait 2:3 (or Landscape 3:2) with the lowest sort order
   let formatId: string | null = null;
   if (!input.id) {
-    const { data: fmt, error: fe } = await db.from('formats').select('id').eq('aspect_ratio', '2:3').eq('is_active', true).order('sort_order', { ascending: true }).limit(1);
+    const { data: fmt, error: fe } = await db.from('formats').select('id').eq('aspect_ratio', specMasterShape(spec)).eq('is_active', true).order('sort_order', { ascending: true }).limit(1);
     if (fe) throw new Error(`formats: ${fe.message}`);
     formatId = (fmt as any[] | null)?.[0]?.id ?? null;
-    if (!formatId) return { ok: false, errors: ['There is no active Portrait 2:3 format.'] };
+    if (!formatId) return { ok: false, errors: [specMasterShape(spec) === '3:2' ? 'There is no active Landscape 3:2 format.' : 'There is no active Portrait 2:3 format.'] };
   }
 
   // Render and upload each shape under a new public id (so caches never show the old picture)
@@ -151,11 +160,11 @@ export async function bakeDesign(
   const uploaded: Partial<Record<Shape, { publicId: string; secureUrl: string }>> = {};
   for (const shape of (Object.keys(spec.layouts) as Shape[])) {
     const { width, height } = shapeCanvas(shape, CATALOGUE_LONG_PX);
-    const r = await renderAndUpload(spec, { shape, width, height }, { folder: 'pawtraits/compound-designs', publicId: `${template.key}-${stamp}-${shape === '2:3' ? '2x3' : '3x4'}` });
+    const r = await renderAndUpload(spec, { shape, width, height }, { folder: 'pawtraits/compound-designs', publicId: `${template.key}-${stamp}-${shapeIdSuffix(shape)}` });
     uploaded[shape] = { publicId: r.publicId, secureUrl: r.secureUrl };
     renders[shape] = r.publicId;
   }
-  const master = uploaded['2:3']!;
+  const master = uploaded[specMasterShape(spec)]!;
   const at = new Date().toISOString();
   const compoundFor = (designId: string): DesignCompound => ({
     schema: 1, templateId: template.id, slotSources: input.slotSources,

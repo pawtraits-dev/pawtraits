@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { setChange, variableTokens, type Block, type Change, type Scope } from '@/lib/compound/edit';
 import { FONT_FILES } from '@/lib/compound/fonts';
-import { FONT_KEYS, type Shape, type TemplateDefinition } from '@/lib/compound/types';
+import { FONT_KEYS, isDerivedShape, masterShapeFor, type Shape, type TemplateDefinition } from '@/lib/compound/types';
 import {
   LETTER_SIZE_SPEC, PHOTO_SHAPES, RULE_LENGTH_SPEC, SPACE_BELOW_SPEC, TEXT_WIDTH_SPEC, THICKNESS_SPEC, colourHex, currentPhotoShape, displayValue, insertAt, storedValue, type NumberSpec,
 } from './ui-logic';
@@ -97,8 +97,8 @@ export default function PropertiesPanel({
     </div>
   );
 
-  const resetLabel = mode === 'design' ? `Reset to the template${scope === 'shape' ? ' for this shape' : ''}` : 'Match the 2:3 shape';
-  const showReset = mode === 'design' || shape === '3:4';
+  const resetLabel = mode === 'design' ? `Reset to the template${scope === 'shape' ? ' for this shape' : ''}` : `Match the ${masterShapeFor(shape)} shape`;
+  const showReset = mode === 'design' || isDerivedShape(shape);
   const align = item.align === 'left' || item.align === 'right' ? item.align : 'center';
   const sizeMax = (item.size as { max?: unknown } | undefined)?.max;
   const fillsDesign = block.kind === 'picture' && !block.movable;

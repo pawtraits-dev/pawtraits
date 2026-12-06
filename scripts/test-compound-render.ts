@@ -128,7 +128,7 @@ async function golden() {
   const bc = createCanvas(bgImg.width, bgImg.height); const bg2 = bc.getContext('2d'); bg2.drawImage(bgImg, 0, 0);
   const bd = bg2.getImageData(0, 0, bgImg.width, bgImg.height);
   const rawBox = detectContentBox(new Uint8ClampedArray(bd.data), bgImg.width, bgImg.height);
-  const paperDef = def('wanted').layouts['2:3'].background as Extract<NonNullable<TemplateDefinition['layouts']['2:3']['background']>, { kind: 'image' }>;
+  const paperDef = def('wanted').layouts['2:3']!.background as Extract<NonNullable<NonNullable<TemplateDefinition['layouts']['2:3']>['background']>, { kind: 'image' }>;
   adjustImage(bd.data, bgImg.width, bgImg.height, paperDef.adjust ?? {});
   const box = detectContentBox(bd.data, bgImg.width, bgImg.height);
   bg2.putImageData(bd, 0, 0);

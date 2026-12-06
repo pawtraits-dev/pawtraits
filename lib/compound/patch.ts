@@ -1,5 +1,5 @@
 /** Compound designs: layout patches (per shape and per design). Pure and client-safe. */
-import type { DesignCompound, Layout, LayoutPatch, Shape, TemplateDefinition } from './types';
+import { derivedShapeOf, masterShapeOf, type DesignCompound, type Layout, type LayoutPatch, type Shape, type TemplateDefinition } from './types';
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const MERGE_KEYS = ['box', 'size', 'focus', 'lines', 'border', 'nudge'];
@@ -37,12 +37,22 @@ export function applyPatch(layout: Layout, patch?: LayoutPatch | null): Layout {
   return out;
 }
 
-/** Final layout for each shape the template offers: template 2:3, template 3:4 patch, design `all`, design shape. */
+/** The master layout of a template (2:3 for portrait, 3:2 for landscape) */
+export function masterLayout(def: TemplateDefinition): Layout {
+  return def.layouts[masterShapeOf(def.shapes)] as Layout;
+}
+/** The derived shape's patch (3:4 or 4:3), if the template has one */
+export function derivedPatch(def: TemplateDefinition): LayoutPatch | undefined {
+  return def.layouts[derivedShapeOf(def.shapes)];
+}
+
+/** Final layout for each shape the template offers: template master, template derived patch, design `all`, design shape. */
 export function resolveLayouts(def: TemplateDefinition, overrides?: DesignCompound['overrides']): Partial<Record<Shape, Layout>> {
   const out: Partial<Record<Shape, Layout>> = {};
+  const d = derivedShapeOf(def.shapes);
   for (const shape of def.shapes) {
-    let l = def.layouts['2:3'];
-    if (shape === '3:4') l = applyPatch(l, def.layouts['3:4']);
+    let l = masterLayout(def);
+    if (shape === d) l = applyPatch(l, derivedPatch(def));
     else l = applyPatch(l, null);
     l = applyPatch(l, overrides?.all);
     l = applyPatch(l, overrides?.[shape]);

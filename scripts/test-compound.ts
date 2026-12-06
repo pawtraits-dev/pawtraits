@@ -26,7 +26,7 @@ const LISTS: ChoiceList[] = [
 const starter = (key: string): TemplateDefinition => clone(STARTER_TEMPLATES.find(t => t.key === key)!.definition);
 const withPaper = (def: TemplateDefinition): TemplateDefinition => {
   const d = clone(def);
-  const bg = d.layouts['2:3'].background;
+  const bg = d.layouts['2:3']!.background;
   if (bg && bg.kind === 'image') bg.publicId = 'test/paper';
   return d;
 };
@@ -85,7 +85,7 @@ ok('overrides: valid and invalid', (() => {
 // 2. patches
 {
   const d = withPaper(starter('wanted'));
-  const base = d.layouts['2:3'];
+  const base = d.layouts['2:3']!;
   const p = applyPatch(base, { items: { poster: { box: { y: 0.1 }, id: 'zzz', type: 'picture' } } });
   const st: any = p.layers[0];
   ok('patch merges box key by key', st.box.y === 0.1 && st.box.x === 0 && st.box.w === 1 && st.box.h === 0.88);
@@ -93,7 +93,7 @@ ok('overrides: valid and invalid', (() => {
   ok('patch does not alter the original', (base.layers[0] as any).box.y === 0.06);
   ok('background null', applyPatch(base, { background: null }).background === null);
   ok('background merges', (applyPatch(base, { background: { fit: 'cover' } }).background as any).fit === 'cover' && (applyPatch(base, { background: { fit: 'cover' } }).background as any).publicId === 'test/paper');
-  ok('background object used when layout has none', (applyPatch(starter('mugshot').layouts['2:3'], { background: { kind: 'colour', colour: '#000000' } }).background as any)?.kind === 'colour');
+  ok('background object used when layout has none', (applyPatch(starter('mugshot').layouts['2:3']!, { background: { kind: 'colour', colour: '#000000' } }).background as any)?.kind === 'colour');
   const cell: any = (applyPatch(base, { items: { photo1: { width: 0.4, focus: { y: 0.1 } } } }).layers[0] as any).items[1].cells[0];
   ok('row cell patched by id', cell.width === 0.4 && cell.focus.y === 0.1 && cell.focus.x === 0.5);
   ok('safe merged', applyPatch(base, { safe: { top: 0.1 } }).safe.top === 0.1 && applyPatch(base, { safe: { top: 0.1 } }).safe.left === 0.03);
@@ -424,17 +424,17 @@ function pinCases(): Record<string, string> {
 
 // 19. nudge in definitions and patches
 {
-  const withN = (n: unknown) => { const d = starter('wanted'); (d.layouts['2:3'].layers[0] as any).items[0].nudge = n; return errs(validateDefinition(d, ['charges', 'rewards'])); };
+  const withN = (n: unknown) => { const d = starter('wanted'); (d.layouts['2:3']!.layers[0] as any).items[0].nudge = n; return errs(validateDefinition(d, ['charges', 'rewards'])); };
   ok('nudge valid', withN({ x: 0.2, y: -0.1 }).length === 0, withN({ x: 0.2, y: -0.1 }));
   for (const [nm, v] of [['x out of range', { x: 2, y: 0 }], ['y missing', { x: 0.1 }], ['a string', 'up']] as Array<[string, unknown]>) {
     ok(`nudge invalid: ${nm}`, withN(v).some(e => e.includes('.nudge')), withN(v));
   }
-  const rule = starter('wanted'); (rule.layouts['2:3'].layers[0] as any).items.find((i: any) => i.type === 'rule').nudge = { x: 5, y: 0 };
+  const rule = starter('wanted'); (rule.layouts['2:3']!.layers[0] as any).items.find((i: any) => i.type === 'rule').nudge = { x: 5, y: 0 };
   ok('rule nudge validated', errs(validateDefinition(rule, ['charges', 'rewards'])).some(e => e.includes('.nudge')));
-  const cell = starter('wanted'); (cell.layouts['2:3'].layers[0] as any).items[1].cells[0].nudge = { x: 0, y: -3 };
+  const cell = starter('wanted'); (cell.layouts['2:3']!.layers[0] as any).items[1].cells[0].nudge = { x: 0, y: -3 };
   ok('picture cell nudge validated', errs(validateDefinition(cell, ['charges', 'rewards'])).some(e => e.includes('.nudge')));
-  const d = starter('wanted'); (d.layouts['2:3'].layers[0] as any).items[0].nudge = { x: 0.1, y: 0.2 };
-  const pl: any = applyPatch(d.layouts['2:3'], { items: { wanted: { nudge: { y: 0.3 } } } });
+  const d = starter('wanted'); (d.layouts['2:3']!.layers[0] as any).items[0].nudge = { x: 0.1, y: 0.2 };
+  const pl: any = applyPatch(d.layouts['2:3']!, { items: { wanted: { nudge: { y: 0.3 } } } });
   ok('applyPatch merges nudge', JSON.stringify(pl.layers[0].items[0].nudge) === JSON.stringify({ x: 0.1, y: 0.3 }), pl.layers[0].items[0].nudge);
   ok('validateOverrides accepts a nudge', validateOverrides(starter('mugshot'), { '3:4': { items: { name: { nudge: { x: 0, y: 0.01 } } } } }).length === 0);
 }

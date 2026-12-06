@@ -18,7 +18,7 @@ import { paintSlot } from './paint-slot';
 import { buildRenderSpec, fitProblems } from './spec';
 import { nodeMeasurer } from './render-server';
 import { renderAndUpload, STORED_LONG_PX } from './store';
-import type { Shape, SlotPicture } from './types';
+import { specMasterShape, type Shape, type SlotPicture } from './types';
 
 export interface CompoundJob {
   customImageId: string;
@@ -88,13 +88,14 @@ export async function generateCompoundImage(job: CompoundJob): Promise<void> {
   t = Date.now();
   const renders: Partial<Record<Shape, string>> = {};
   let masterUrl = '';
+  const m = specMasterShape(spec);
   for (const shape of Object.keys(spec.layouts) as Shape[]) {
     const out = await renderAndUpload(spec, { shape, ...shapeCanvas(shape, STORED_LONG_PX) }, { folder: COMPOUND_RENDER_FOLDER, tags: ['compound-render'] });
     renders[shape] = out.publicId;
-    if (shape === '2:3') masterUrl = out.secureUrl;
+    if (shape === m) masterUrl = out.secureUrl;
   }
-  const masterId = renders['2:3'];
-  if (!masterId) throw new Error('The 2:3 render is missing');
+  const masterId = renders[m];
+  if (!masterId) throw new Error(`The ${m} render is missing`);
   timings.render = since(t);
 
   const watermarkedUrl = cloudinaryService.getPublicVariantUrl(masterId, 'catalog_watermarked', { format: process.env.CUSTOMER_PREVIEW_FORMAT || 'webp' });

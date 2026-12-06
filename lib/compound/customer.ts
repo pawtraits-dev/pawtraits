@@ -13,7 +13,7 @@ import { nodeMeasurer } from './render-server';
 import { compoundEnabled, loadChoiceLists, loadDesignCompound, loadTemplate, loadTemplateVersion } from './server';
 import { customerFitMessage, fitProblems } from './spec';
 import { renderAndUpload, STORED_LONG_PX } from './store';
-import type { ChoiceList, DesignCompound, RenderSpec, Shape, TemplateDefinition } from './types';
+import { specMasterShape, type ChoiceList, type DesignCompound, type RenderSpec, type Shape, type TemplateDefinition } from './types';
 import { customerVariables, validateValues } from './values';
 
 export const MAX_WORD_CHANGES = 30;
@@ -158,12 +158,13 @@ export async function changeCompoundValues(db: SupabaseClient, imageId: string, 
 
   const renders: Partial<Record<Shape, string>> = {};
   let masterUrl = '';
+  const m = specMasterShape(spec);
   for (const shape of Object.keys(spec.layouts) as Shape[]) {
     const out = await d.render(spec, { shape, ...shapeCanvas(shape, STORED_LONG_PX) }, { folder: COMPOUND_RENDER_FOLDER, tags: ['compound-render'] });
     renders[shape] = out.publicId;
-    if (shape === '2:3') masterUrl = out.secureUrl;
+    if (shape === m) masterUrl = out.secureUrl;
   }
-  const masterId = renders['2:3'];
+  const masterId = renders[m];
   if (!masterId) return { ok: false, status: 503, error: UNAVAILABLE };
 
   const petName = joinPetNames(nameValuesInSlotOrder(def, lists, values));

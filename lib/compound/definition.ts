@@ -1,6 +1,6 @@
 /** Compound designs: checking a template definition and a design's overrides. Pure and client-safe. */
-import { applyPatch, patchIds, resolveLayouts } from './patch';
-import { FONT_KEYS, MAX_SLOTS, type DesignCompound, type Layout, type TemplateDefinition } from './types';
+import { applyPatch, masterLayout, patchIds, resolveLayouts } from './patch';
+import { FONT_KEYS, MAX_SLOTS, SHAPES, derivedShapeOf, masterShapeOf, type DesignCompound, type Layout, type Shape, type TemplateDefinition } from './types';
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -250,10 +250,17 @@ export function validateDefinition(raw: unknown, choiceListKeys: string[]): Vali
 
   // shapes
   const shapes = raw.shapes;
+  let landscape = false;
   if (!Array.isArray(shapes) || shapes.length === 0) err('shapes must list at least one shape');
   else {
-    if (!shapes.every(s => s === '2:3' || s === '3:4')) err('shapes may only hold 2:3 and 3:4');
-    if (!shapes.includes('2:3')) err('shapes must include 2:3');
+    const known = shapes.every(s => (SHAPES as unknown[]).includes(s));
+    const hasLandscape = shapes.some(s => s === '3:2' || s === '4:3');
+    const hasPortrait = shapes.some(s => s === '2:3' || s === '3:4');
+    if (!known || (hasLandscape && hasPortrait)) err('shapes may only hold 2:3 and 3:4, or 3:2 and 4:3');
+    else {
+      landscape = hasLandscape;
+      if (!shapes.includes(landscape ? '3:2' : '2:3')) err('shapes must include 2:3 (portrait) or 3:2 (landscape)');
+    }
     if (new Set(shapes).size !== shapes.length) err('shapes lists a shape twice');
   }
   // slots
@@ -302,18 +309,26 @@ export function validateDefinition(raw: unknown, choiceListKeys: string[]): Vali
   };
   // layouts
   const layouts = raw.layouts;
-  if (!isObj(layouts) || !isObj(layouts['2:3'])) err('layouts.2:3 is needed');
+  const m: Shape = landscape ? '3:2' : '2:3';
+  const d: Shape = landscape ? '4:3' : '3:4';
+  const orientation = landscape ? 'landscape' : 'portrait';
+  if (!isObj(layouts) || !isObj(layouts[m])) err(`layouts.${m} is needed`);
   else {
-    validateLayout(layouts['2:3'], 'layouts.2:3', ctx);
-    const p34 = layouts['3:4'];
-    if (p34 !== undefined) {
-      if (!isObj(p34)) err('layouts.3:4 must be a patch');
+    validateLayout(layouts[m], `layouts.${m}`, ctx);
+    const pd = layouts[d];
+    if (pd !== undefined) {
+      if (!isObj(pd)) err(`layouts.${d} must be a patch`);
       else {
-        const ids = layoutIds(layouts['2:3'] as unknown as Layout);
-        for (const pid of patchIds(p34 as never)) if (!ids.includes(pid)) err(`layouts.3:4.items.${pid} names an id the 2:3 layout does not have`);
-        if (p34.items !== undefined && !isObj(p34.items)) err('layouts.3:4.items must be an object');
-        else validateLayout(applyPatch(layouts['2:3'] as unknown as Layout, p34 as never), 'layouts.3:4', ctx);
+        const ids = layoutIds(layouts[m] as unknown as Layout);
+        for (const pid of patchIds(pd as never)) if (!ids.includes(pid)) err(`layouts.${d}.items.${pid} names an id the ${m} layout does not have`);
+        if (pd.items !== undefined && !isObj(pd.items)) err(`layouts.${d}.items must be an object`);
+        else validateLayout(applyPatch(layouts[m] as unknown as Layout, pd as never), `layouts.${d}`, ctx);
       }
+    }
+  }
+  if (isObj(layouts)) {
+    for (const k of landscape ? ['2:3', '3:4'] : ['3:2', '4:3']) {
+      if (layouts[k] !== undefined) err(`layouts.${k} does not belong in a ${orientation} template`);
     }
   }
   if (errors.length > 0) return { ok: false, errors };
@@ -325,9 +340,10 @@ export function validateOverrides(def: TemplateDefinition, overrides: unknown): 
   if (overrides === undefined || overrides === null) return [];
   if (!isObj(overrides)) return ['overrides must be an object'];
   const errors: string[] = [];
-  for (const k of Object.keys(overrides)) if (k !== 'all' && k !== '2:3' && k !== '3:4') errors.push(`overrides.${k} is not allowed (use all, 2:3 or 3:4)`);
-  const ids = layoutIds(def.layouts['2:3']);
-  for (const k of ['all', '2:3', '3:4']) {
+  const m = masterShapeOf(def.shapes), d = derivedShapeOf(def.shapes);
+  for (const k of Object.keys(overrides)) if (k !== 'all' && k !== m && k !== d) errors.push(`overrides.${k} is not allowed (use all, ${m} or ${d})`);
+  const ids = layoutIds(masterLayout(def));
+  for (const k of ['all', m, d]) {
     const p = overrides[k];
     if (p === undefined) continue;
     if (!isObj(p)) { errors.push(`overrides.${k} must be a patch`); continue; }

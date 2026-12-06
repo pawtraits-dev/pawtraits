@@ -9,7 +9,7 @@ import {
   type Change, type EditDoc, type Scope,
 } from '@/lib/compound/edit';
 import { planMove, replay, type Dir, type GeoOp } from '@/lib/compound/edit-geometry';
-import type { Shape } from '@/lib/compound/types';
+import { SHAPE_ASPECT, type Shape } from '@/lib/compound/types';
 import { photoIsHeightLimited } from './ui-logic';
 import { MIGRATION_MESSAGE } from '../shared';
 import ArrowPad from './ArrowPad';
@@ -184,7 +184,7 @@ export default function LayoutEditor({ mode, templateId, history, slotSources, v
           <div className="flex flex-wrap items-start gap-4">
             <EditorCanvas
               image={image} geometry={geometry} selectedId={block ? block.id : null} problemIds={problemIds} showPaper={hasPaper}
-              busy={main.busy} onSelect={select} onKeyDown={onKeyDown} focusKey={focusKey}
+              busy={main.busy} onSelect={select} onKeyDown={onKeyDown} focusKey={focusKey} aspect={SHAPE_ASPECT[shape]}
             />
             {other && (
               <button type="button" onClick={() => setShapeState(other)} className="w-28 space-y-1 text-left" aria-label={`Show shape ${other}`}>
@@ -192,7 +192,7 @@ export default function LayoutEditor({ mode, templateId, history, slotSources, v
                 {side.image
                   // eslint-disable-next-line @next/next/no-img-element
                   ? <img src={side.image} alt={`Preview, shape ${other}`} className="w-full rounded border border-gray-200" />
-                  : <span className="flex aspect-[2/3] items-center justify-center rounded bg-gray-100 text-xs text-gray-500">Drawing…</span>}
+                  : <span style={{ aspectRatio: String(SHAPE_ASPECT[other]) }} className="flex items-center justify-center rounded bg-gray-100 text-xs text-gray-500">Drawing…</span>}
                 {side.image && (side.problems.length === 0
                   ? <span className="block text-xs text-green-700">Fits: no problems.</span>
                   : <span className="block text-xs text-amber-800">{side.problems.length} to check</span>)}
