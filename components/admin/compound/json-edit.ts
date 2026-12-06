@@ -44,6 +44,18 @@ export function withContentBox(definitionText: string, box: { x: number; y: numb
   return JSON.stringify(def, null, 2);
 }
 
+function cloneDef<T>(def: T): T { return JSON.parse(JSON.stringify(def)) as T; }
+
+/** Object version of withBackground: returns a new definition, never changes the one passed in. */
+export function definitionWithBackground(def: TemplateDefinition, bg: { publicId: string; width: number; height: number }): TemplateDefinition {
+  return JSON.parse(withBackground(JSON.stringify(def), bg)) as TemplateDefinition;
+}
+
+/** Object version of withContentBox: returns a new definition, never changes the one passed in. */
+export function definitionWithContentBox(def: TemplateDefinition, box: { x: number; y: number; w: number; h: number }): TemplateDefinition {
+  return JSON.parse(withContentBox(JSON.stringify(cloneDef(def)), box)) as TemplateDefinition;
+}
+
 export const EXAMPLE_NAMES = ['Daisy', 'Biscuit', 'Luna', 'Pip'];
 
 /** Example words: names by slot order, first option for each choice. */

@@ -1,5 +1,5 @@
 // Run: npx tsx scripts/test-compound-admin-ui.ts   (no network)
-import { exampleValues, parseJson, withBackground, withContentBox } from '../components/admin/compound/json-edit';
+import { exampleValues, parseJson, withBackground, withContentBox, definitionWithBackground, definitionWithContentBox } from '../components/admin/compound/json-edit';
 import type { ChoiceList, TemplateDefinition } from '../lib/compound/types';
 
 let pass = 0, fail = 0;
@@ -34,6 +34,20 @@ const two = { ...one, slots: [{ id: 'pet1', label: 'Left' }, { id: 'pet2', label
 const e2 = exampleValues(two, lists);
 ok('two slots', e2.name_1 === 'Daisy' && e2.name_2 === 'Biscuit', e2);
 ok('missing list skipped', exampleValues({ ...one, variables: [{ key: 'c', kind: 'choice', label: 'C', list: 'nope' }] } as unknown as TemplateDefinition, lists).c === undefined);
+
+// object versions
+{
+  const def = JSON.parse(base) as TemplateDefinition;
+  const before = JSON.stringify(def);
+  const d1 = definitionWithBackground(def, { publicId: 'p/y', width: 10, height: 20 }) as any;
+  const bb = d1.layouts['2:3'].background;
+  ok('defBg sets picture', bb.kind === 'image' && bb.publicId === 'p/y' && bb.width === 10 && bb.height === 20);
+  ok('defBg keeps fit/box/adjust', bb.fit === 'cover' && bb.contentBox.w === 0.8 && bb.adjust.contrast === 1.1);
+  ok('defBg does not mutate', JSON.stringify(def) === before);
+  const d2 = definitionWithContentBox(def, { x: 0.12345, y: 0.2, w: 0.5, h: 0.6 }) as any;
+  ok('defBox rounds', d2.layouts['2:3'].background.contentBox.x === 0.123 && d2.layouts['2:3'].background.fit === 'cover');
+  ok('defBox does not mutate', JSON.stringify(def) === before);
+}
 
 console.log(`compound-admin-ui: ${pass} passed`);
 if (fail) process.exit(1);
