@@ -5,6 +5,8 @@ import { buildRenderSpec } from '../lib/compound/spec';
 import { STARTER_TEMPLATES } from '../lib/compound/starters';
 import { validateValues } from '../lib/compound/values';
 import { createOrderItems } from '../lib/orders/order-items';
+import { compoundShapeForSize } from '../lib/compound/print-shape';
+import { mmToPx } from '../lib/print/print-geometry';
 import type { ChoiceList, RenderSpec, TemplateDefinition } from '../lib/compound/types';
 
 let pass = 0, fail = 0;
@@ -49,6 +51,30 @@ for (const [n, p] of [['small', small], ['medium', medium], ['square', square]] 
 ok('no 3:4 render falls back to 2:3', planCompoundInterim({ spec: mug, renders: { '2:3': 'r/23' } }, prod(15, 20), dims)!.sourceId === 'r/23');
 ok('layout missing for the shape is skipped', (() => { const s2 = clone(mug); delete (s2.layouts as any)['3:4']; return planCompoundInterim({ spec: s2, renders: compound.renders }, prod(15, 20), dims)!.meta.compound.state === 'skipped'; })());
 ok('no sizes or no dims gives null', planCompoundInterim(compound, { product_type: 'physical_print' }, dims) === null && planCompoundInterim(compound, prod(15, 20), () => null) === null);
+
+// 2b. Landscape (brief 03)
+ok('size to shape: portrait and landscape', compoundShapeForSize({ widthMm: 200, heightMm: 300 }) === '2:3' && compoundShapeForSize({ widthMm: 150, heightMm: 200 }) === '3:4'
+  && compoundShapeForSize({ widthMm: 300, heightMm: 200 }) === '3:2' && compoundShapeForSize({ widthMm: 200, heightMm: 150 }) === '4:3' && compoundShapeForSize({ widthMm: 400, heightMm: 300 }) === '4:3');
+ok('size to shape: square, wide, empty are null', compoundShapeForSize({ widthMm: 300, heightMm: 300 }) === null && compoundShapeForSize({ widthMm: 400, heightMm: 200 }) === null && compoundShapeForSize({ widthMm: 0, heightMm: 0 }) === null);
+ok('landscape shapes per product', compoundShapeFor(prod(20, 30), 'landscape') === '3:2' && compoundShapeFor(prod(15, 20), 'landscape') === '4:3' && compoundShapeFor(prod(30, 40), 'landscape') === '4:3'
+  && compoundShapeFor(prod(40, 60), 'landscape') === '3:2' && compoundShapeFor(prod(30, 30), 'landscape') === null && compoundShapeFor(prod(20, 40), 'landscape') === null);
+ok('explicit portrait equals the default', compoundShapeFor(prod(20, 30), 'portrait') === compoundShapeFor(prod(20, 30)) && compoundShapeFor(prod(15, 20), 'portrait') === '3:4');
+const land: RenderSpec = clone(mug);
+land.layouts = { '3:2': clone(mug.layouts['2:3']), '4:3': clone(mug.layouts['3:4']) } as any;
+land.slots = land.slots.map(sl => ({ ...sl, width: 2688, height: 1792 }));
+const landC = { spec: land, renders: { '3:2': 'r32', '4:3': 'r43' } };
+const landDims = (id: string) => (id === 'r32' ? { width: 3600, height: 2400 } : id === 'r43' ? { width: 3600, height: 2700 } : null);
+{
+  const m = planCompoundInterim(landC, prod(20, 30), landDims)!;
+  ok('landscape medium: 3:2 pending, turned print', m.sourceId === 'r32' && m.meta.compound.shape === '3:2' && m.meta.compound.state === 'pending'
+    && m.meta.print_mm[0] === 300 && m.meta.print_mm[1] === 200 && m.meta.orientation === 'landscape', m.meta);
+  const sm = planCompoundInterim(landC, prod(15, 20), landDims)!;
+  ok('landscape small: 4:3 render', sm.sourceId === 'r43' && sm.shape === '4:3' && sm.meta.compound.state === 'pending', sm.meta);
+  const sq = planCompoundInterim(landC, prod(30, 30), landDims)!;
+  ok('landscape square: skipped, 3:2 text', sq.meta.compound.state === 'skipped' && sq.shape === '3:2' && sq.meta.mismatch === 'Not a 3:2 or 4:3 print: printed from the 3:2 picture' && sq.sourceId === 'r32', sq.meta);
+  ok('landscape without 4:3 render falls back to 3:2', planCompoundInterim({ spec: land, renders: { '3:2': 'r32' } }, prod(15, 20), landDims)!.sourceId === 'r32');
+}
+ok('portrait skipped message unchanged', square.meta.mismatch === 'Not a 2:3 or 3:4 print: printed from the 2:3 picture');
 
 // 3. slotPrintNeeds
 const large = { shape: '3:4' as const, width: 3543, height: 4724 };
@@ -198,6 +224,22 @@ const order = { id: 'ord-1', fulfillment_type: 'collected' };
     ok('spec resolved from the image when the line has none', await renderCompoundPrintFiles(fakeDb(t3).client, t3.order_items[0], mkDeps({ resolveSpec: async () => mug })) === 'ready');
   }
 
+  { // landscape spec: turned print size and landscape shape
+    reset();
+    const lineL = (p: any) => ({ ...lineOf(land, 'cat-1'), product_data: p });
+    const t1: any = { order_items: [lineL(prod(20, 30))], customer_custom_images: [] };
+    const r1 = await renderCompoundPrintFiles(fakeDb(t1).client, t1.order_items[0], mkDeps());
+    const w = mmToPx(300), h = mmToPx(200);
+    const m1 = t1.order_items[0].print_file_meta;
+    ok('landscape 20x30: ready, 3:2 targets', r1 === 'ready' && calls.renders[0] === `L1-trim:${w}x${h}+0` && /^L1-bleed:/.test(calls.renders[1]) && calls.renders[1].startsWith(`L1-bleed:${w}x${h}+`), calls.renders);
+    ok('landscape 20x30: meta', m1.compound.shape === '3:2' && m1.output_px[0] === w && m1.output_px[1] === h, m1);
+    reset();
+    const t2: any = { order_items: [lineL(prod(15, 20))], customer_custom_images: [] };
+    const r2 = await renderCompoundPrintFiles(fakeDb(t2).client, t2.order_items[0], mkDeps());
+    const m2 = t2.order_items[0].print_file_meta;
+    ok('landscape 15x20: 4:3', r2 === 'ready' && m2.compound.shape === '4:3' && m2.output_px[0] === mmToPx(200) && m2.output_px[1] === mmToPx(150), m2);
+  }
+
   // 6. Review fixes
   const { cloudinaryService } = await import('../lib/cloudinary');
   const cs: any = cloudinaryService;
@@ -219,6 +261,11 @@ const order = { id: 'ord-1', fulfillment_type: 'collected' };
     const db = fakeDb({ image_catalog: [cat], customer_custom_images: [customCompound], products: [product], order_items: [] });
     const rows = await createOrderItems(db.client, ship, snap('cust-1'));
     ok('throwing build: compound line still gets a pending marker', JSON.stringify(rows[0].print_file_meta) === JSON.stringify({ compound: { shape: '3:4', state: 'pending' } }) && rows[0].print_image_url === null, rows[0].print_file_meta);
+    const landCust = { ...customCompound, id: 'cust-land', generation_metadata: { compound: { spec: land, renders: landC.renders, slotPaintings: [] } } };
+    const product2 = { ...product, id: '22222222-2222-2222-2222-222222222222', width_cm: 20, height_cm: 30 };
+    const dbL = fakeDb({ image_catalog: [cat], customer_custom_images: [landCust], products: [product2], order_items: [] });
+    const rowsL = await createOrderItems(dbL.client, ship, [{ productId: product2.id, imageId: 'cust-land', imageTitle: 'T', quantity: 1, unitPrice: 1000 }]);
+    ok('throwing build: landscape marker', JSON.stringify(rowsL[0].print_file_meta) === JSON.stringify({ compound: { shape: '3:2', state: 'pending' } }), rowsL[0].print_file_meta);
     const db2 = fakeDb({ image_catalog: [cat], products: [product], order_items: [] });
     const rows2 = await createOrderItems(db2.client, ship, snap('cat-1'));
     ok('throwing build: ordinary line meta stays null', rows2.length === 1 && rows2[0].print_file_meta === null);

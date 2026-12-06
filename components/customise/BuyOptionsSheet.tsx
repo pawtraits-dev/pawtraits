@@ -21,6 +21,8 @@ import { orientedSize } from '@/lib/products/shape-family';
 import { shippingSummary } from '@/lib/shipping/rates';
 import { framedProductAllowed } from '@/lib/frames/rules';
 import { framedPrintShape } from '@/lib/frames/print';
+import { compoundShapeForSize } from '@/lib/compound/print-shape';
+import type { Shape } from '@/lib/compound/types';
 import { basketPrintSummary, chooseDiscount, isMultibuyPrintProduct, multibuyMessage } from '@/lib/stall/multibuy';
 import { useMultibuyConfig } from '@/lib/stall/use-multibuy';
 import MultibuyNote from '@/components/stall/MultibuyNote';
@@ -41,7 +43,7 @@ export interface BuyTarget {
   /** Where the design's print crops sit (lib/print/print-crop.ts); null = centre */
   printCrop?: CropPosition | null;
   /** A compound design (Mugshot, Wanted poster): prints and downloads only; each print size shows its own laid-out picture */
-  compound?: { thumbs: Partial<Record<'2:3' | '3:4', string>> | null } | null;
+  compound?: { thumbs: Partial<Record<Shape, string>> | null } | null;
 }
 
 export interface StallOfferView {
@@ -236,8 +238,8 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
   // A size's thumbnail: the picture cut to its shape; for a framed card, the frame fitted to that shape
   const thumbFor = (p: ProductRow) => {
     const size = printSizeFor(p.width_cm!, p.height_cm!, orientation!);
-    const shape = shaped ? framedPrintShape(size) : null;
-    const framedSrc = shape ? shaped?.thumbs?.[shape] : null;
+    const shape = target.compound ? compoundShapeForSize(size) : shaped ? framedPrintShape(size) : null;
+    const framedSrc = shape ? (shaped?.thumbs as Partial<Record<Shape, string>> | null | undefined)?.[shape] : null;
     return <ShapeThumb src={framedSrc || target.imageUrl} {...size} fitted={!!framedSrc} position={target.printCrop} />;
   };
 
@@ -333,7 +335,11 @@ export default function BuyOptionsSheet({ open, onClose, target, stallOffer, sca
                     subtitle={anyPrintSelected ? 'Comes free with the print you’ve chosen' : 'High-resolution Pawtrait · instant · perfect for phones and socials'}
                     price={anyPrintSelected ? 'Free' : gbp(pence(p.pricing))}
                     wasPrice={anyPrintSelected ? gbp(pence(p.pricing)) : undefined}
-                    thumb={shaped ? <ShapeThumb src={shaped.thumbs?.['2:3'] || target.imageUrl} widthMm={200} heightMm={300} fitted={!!shaped.thumbs?.['2:3']} position={target.printCrop} /> : undefined} />
+                    thumb={shaped ? (() => {
+                      const land = !!target.compound?.thumbs?.['3:2'];
+                      const src = land ? target.compound?.thumbs?.['3:2'] : shaped.thumbs?.['2:3'];
+                      return <ShapeThumb src={src || target.imageUrl} widthMm={land ? 300 : 200} heightMm={land ? 200 : 300} fitted={!!src} position={target.printCrop} />;
+                    })() : undefined} />
                 ))}
               </div>
             </section>
