@@ -30,6 +30,20 @@ export function formatLongUpperDate(d: Date): string {
   return `${get('weekday')} ${get('day')} ${get('month')} ${get('year')}`.toLocaleUpperCase('en-GB');
 }
 
+/** A name on a compound design: the usual pet-name rules, plus commas between parts ("RUSSELL, JACK").
+ *  Commas are fine here because compound pictures are drawn by our own renderer, not Cloudinary text. */
+export function cleanCompoundName(raw: unknown): string | null {
+  const s = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!s.includes(',')) return cleanPetName(s);
+  const parts = s.split(',').map(p => p.trim());
+  if (parts.some(p => !p)) return null;               // no leading, trailing or doubled commas
+  const cleaned = parts.map(p => cleanPetName(p));
+  if (cleaned.some(c => c === null)) return null;
+  const out = cleaned.join(', ');
+  if (out.length > PET_NAME_MAX || cleanPetName(out.replace(/,/g, '')) === null) return null;  // length and the rude-word check on the whole name
+  return out;
+}
+
 export type ValidateValuesResult = { ok: true; values: Record<string, string> } | { ok: false; errors: Record<string, string> };
 
 export function validateValues(def: TemplateDefinition, lists: ChoiceList[], raw: Record<string, unknown>, now: Date = new Date()): ValidateValuesResult {
@@ -43,9 +57,9 @@ export function validateValues(def: TemplateDefinition, lists: ChoiceList[], raw
       const blank = r === undefined || r === null || String(r).trim() === '';
       if (blank) { errors[cv.key] = 'Please add your pet’s name.'; continue; }
       const max = cv.maxLength ?? PET_NAME_MAX;
-      const cleaned = cleanPetName(r);
+      const cleaned = cleanCompoundName(r);
       if (cleaned === null || cleaned.length > max || /[{}]/.test(cleaned)) {
-        errors[cv.key] = `Please check the name: letters only (spaces, hyphens and apostrophes are fine), up to ${max}, and nothing rude.`;
+        errors[cv.key] = `Please check the name: letters only (spaces, commas, hyphens and apostrophes are fine), up to ${max}, and nothing rude.`;
         continue;
       }
       values[cv.key] = cleaned;

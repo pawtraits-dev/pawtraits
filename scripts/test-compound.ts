@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { validateDefinition, validateOverrides } from '../lib/compound/definition';
 import { applyPatch, resolveLayouts } from '../lib/compound/patch';
-import { applyCase, fillContent, formatLongUpperDate, validateValues } from '../lib/compound/values';
+import { applyCase, fillContent, formatLongUpperDate, validateValues, cleanCompoundName } from '../lib/compound/values';
 import { editorGeometry, layoutSpec, minPxFor, shapeCanvas, type DrawOp, type LayoutResult, type TextMeasurer } from '../lib/compound/layout';
 import { buildRenderSpec, customerFitMessage, fitProblems, specHash, stableStringify } from '../lib/compound/spec';
 import { NEWSPAPER_FIXTURE, STARTER_TEMPLATES } from '../lib/compound/starters';
@@ -448,6 +448,17 @@ function pinCases(): Record<string, string> {
   cell.nudge = { x: 0.9, y: 0 };
   const r = run(specFor(d, { name_1: 'Daisy', headline: '{name} DENIES ALL KNOWLEDGE OF MISSING SAUSAGES' }, 960, 1200), '2:3');
   ok('nudged picture off the page is reported', r.problems.some((p: any) => p.itemId === 'photo1'), r.problems);
+}
+
+// 21. commas in compound names ("RUSSELL, JACK")
+{
+  ok('comma name kept', cleanCompoundName('RUSSELL, JACK') === 'RUSSELL, JACK', cleanCompoundName('RUSSELL, JACK'));
+  ok('comma spacing tidied', cleanCompoundName('russell,jack') === 'Russell, Jack', cleanCompoundName('russell,jack'));
+  ok('no comma: same as pet names', cleanCompoundName('sir wigglesworth') === 'Sir Wigglesworth');
+  for (const bad of [',JACK', 'JACK,', 'JACK,,RUSSELL', 'JACK, R2D2', 'A VERY LONG NAME, WITH MORE']) ok(`comma name refused: ${bad}`, cleanCompoundName(bad) === null);
+  ok('rude word across a comma refused', cleanCompoundName('SH, IT') === null);
+  const vr = validateValues(starter('mugshot'), [{ key: 'charges', label: 'Charges', options: ['SNACK THIEF'], maxLength: 14 } as any], { name_1: 'RUSSELL, JACK' });
+  ok('validateValues accepts a comma name', vr.ok && (vr as any).values.name_1 === 'RUSSELL, JACK', vr);
 }
 
 console.log(`compound engine: ${pass} passed${fail ? `, ${fail} FAILED` : ''}`);
