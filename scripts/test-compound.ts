@@ -439,5 +439,16 @@ function pinCases(): Record<string, string> {
   ok('validateOverrides accepts a nudge', validateOverrides(starter('mugshot'), { '3:4': { items: { name: { nudge: { x: 0, y: 0.01 } } } } }).length === 0);
 }
 
+// 20. a moved picture with no border is still checked against the safe area (review fix)
+{
+  const d: any = JSON.parse(JSON.stringify(NEWSPAPER_FIXTURE));
+  const findCell = (o: any): any => { if (!o || typeof o !== 'object') return null; if (o.type === 'picture' && o.id === 'photo1') return o; for (const v of Object.values(o)) { const f = findCell(v); if (f) return f; } return null; };
+  const cell = findCell(d.layouts['2:3']);
+  ok('newspaper photo1 found and has no border', !!cell && !cell.border);
+  cell.nudge = { x: 0.9, y: 0 };
+  const r = run(specFor(d, { name_1: 'Daisy', headline: '{name} DENIES ALL KNOWLEDGE OF MISSING SAUSAGES' }, 960, 1200), '2:3');
+  ok('nudged picture off the page is reported', r.problems.some((p: any) => p.itemId === 'photo1'), r.problems);
+}
+
 console.log(`compound engine: ${pass} passed${fail ? `, ${fail} FAILED` : ''}`);
 if (fail) process.exit(1);

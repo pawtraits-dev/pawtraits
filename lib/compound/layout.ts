@@ -364,6 +364,7 @@ export function layoutSpec(spec: RenderSpec, target: RenderTarget, m: TextMeasur
             picOps.push({ op: 'picture', id: pc.id, slot: pc.slot, dest, crop, effects: resolveEffects(pc.effects), blend: pc.blend ?? 'normal' });
             result.places[pc.id] = { kind: 'cell-picture', rect: dest, frame: F };
             if (pc.border) pushBorder(pc.id, dest, pc.border);
+            else if (pc.nudge) safeChecks.push({ id: pc.id, rect: dest }); // a moved picture with no border is still checked against the safe area
           } else if (c.fit && c.text) {
             const t = c.cell, f = c.fit;
             const top = p.flex ? y : y + p.maxAsc - f.asc0;
