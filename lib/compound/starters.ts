@@ -49,6 +49,42 @@ const MUGSHOT: TemplateDefinition = {
   layouts: { '2:3': mugshotLayout, '3:4': { safe: { bottom: 0.05 } } },
 };
 
+/** "Mugshot, two pets" (landscape): ONE picture slot that holds two pets, each holding a blank black board. Sizes are
+ *  fractions of the slot picture's height, widths fractions of the stack box, as in the single Mugshot. Each box keeps the
+ *  single Mugshot's proportions on its board (15% side margins, the box 71% of the board's width) and starts 0.04 of the
+ *  height below the board's top; the lettering is three quarters of the single Mugshot's because these boards are lower
+ *  and wider. Minimum 10 pt (the owner may change it). The 4:3 shape crops about 5.6% off each side (focus centre), which
+ *  keeps both boards, ears and paws in. */
+const pairBoardItems = (n: '1' | '2'): StackItem[] => [
+  { id: 'name' + n, type: 'text', content: '{name_' + n + '}', font: 'cabin-sketch-bold', colour: 'chalk', case: 'upper', width: 0.92, size: { max: 0.056, minPt: 10 }, texture: CHALK, gapAfter: 0.015 },
+  { id: 'rule' + n, type: 'rule', colour: 'chalk', width: 0.76, thickness: 0.003, texture: CHALK, gapAfter: 0.0195 },
+  { id: 'charge_label' + n, type: 'text', content: 'CHARGE:', font: 'cabin-sketch-bold', colour: 'chalk', width: 0.95, size: { max: 0.021, minPt: 8 }, texture: CHALK, gapAfter: 0.0135 },
+  { id: 'charge' + n, type: 'text', content: '{charge_' + n + '}', font: 'cabin-sketch-bold', colour: 'chalk', case: 'upper', width: 0.95, size: { max: 0.049, minPt: 10 }, texture: CHALK },
+];
+
+const MUGSHOT_PAIR: TemplateDefinition = {
+  schema: 1, shapes: ['3:2', '4:3'], colours: { chalk: '#f2f0ea' },
+  slots: [{ id: 'pets', label: 'Your pets', pets: ['Left pet', 'Right pet'] }],
+  variables: [
+    { key: 'name_1', kind: 'name', label: 'Left pet’s name', maxLength: 16, slot: 'pets', pet: 1 },
+    { key: 'name_2', kind: 'name', label: 'Right pet’s name', maxLength: 16, slot: 'pets', pet: 2 },
+    { key: 'charge_1', kind: 'choice', label: 'Left pet’s charge', list: 'charges' },
+    { key: 'charge_2', kind: 'choice', label: 'Right pet’s charge', list: 'charges' },
+  ],
+  layouts: {
+    '3:2': {
+      background: null,
+      safe: { top: 0.03, right: 0.03, bottom: 0.07, left: 0.03 },
+      layers: [
+        { id: 'photo', type: 'picture', slot: 'pets', bleed: true, fit: 'cover', focus: { x: 0.5, y: 0.5 } },
+        { id: 'board1', type: 'stack', frame: 'slot:pets', box: { x: 0.185, y: 0.745, w: 0.227, h: 0.16 }, valign: 'top', items: pairBoardItems('1') },
+        { id: 'board2', type: 'stack', frame: 'slot:pets', box: { x: 0.577, y: 0.767, w: 0.218, h: 0.16 }, valign: 'top', items: pairBoardItems('2') },
+      ],
+    },
+    '4:3': {},
+  },
+};
+
 const wantedText = (id: string, content: string, rest: Partial<TextItem>): TextItem => ({
   id, type: 'text', content, font: 'rye', colour: 'ink', texture: INK, width: 0.8, size: { max: 0.05, minPt: 10 }, ...rest,
 });
@@ -122,6 +158,7 @@ export const STARTER_TEMPLATES: Array<{ key: string; name: string; definition: T
   { key: 'mugshot', name: 'Mugshot', definition: MUGSHOT },
   { key: 'wanted', name: 'Wanted poster', definition: WANTED },
   { key: 'wanted-pair', name: 'Wanted poster, two pets', definition: WANTED_PAIR },
+  { key: 'mugshot-pair', name: 'Mugshot, two pets', definition: MUGSHOT_PAIR },
 ];
 
 const STORY =
