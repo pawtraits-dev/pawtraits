@@ -15,6 +15,7 @@ import type { PetLikeness } from '@/lib/customise/describe-pet';
 import { COMPOUND_RENDER_FOLDER, type CompoundReady } from './customer';
 import { shapeCanvas } from './layout';
 import { paintSlot } from './paint-slot';
+import { photoGroups } from './pets';
 import { buildRenderSpec, fitProblems } from './spec';
 import { nodeMeasurer } from './render-server';
 import { renderAndUpload, STORED_LONG_PX } from './store';
@@ -70,10 +71,17 @@ export async function generateCompoundImage(job: CompoundJob): Promise<void> {
 
   // Every slot in parallel; any failure throws (the route marks the row failed)
   let t = Date.now();
-  const paintings = await Promise.all(definition.slots.map((_s, i) => paintSlot(supabase, {
-    customImageId, slotSourceId: design.slotSources[i], petImageUrl: job.petImageUrls[i], petUpload: job.petUploads[i] ?? null,
-    pet: job.pets[i] ?? null, promptVersion,
-  })));
+  // A slot that holds several pets is one painting of those pets (photos grouped by slot, left to right)
+  const urlGroups = photoGroups(definition, job.petImageUrls);
+  const uploadGroups = photoGroups(definition, job.petUploads);
+  const petGroups = photoGroups(definition, job.pets);
+  definition.slots.forEach((slot, i) => { if (urlGroups[i].some(u => !u)) throw new Error(`Missing photo for slot ${slot.id}`); });
+  const paintings = await Promise.all(definition.slots.map((_slot, i) => {
+    return paintSlot(supabase, {
+      customImageId, slotSourceId: design.slotSources[i], petImageUrls: urlGroups[i] as string[], petUploads: uploadGroups[i],
+      pets: petGroups[i], promptVersion,
+    });
+  }));
   timings.paint = since(t);
   // Slot 0's likeness is kept on the customisation (admin can see it). Never fails the generation.
   if (paintings[0]?.likeness) await storeSlotLikeness(supabase, customImageId, paintings[0].likeness);

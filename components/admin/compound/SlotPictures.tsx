@@ -7,7 +7,7 @@ import PicturePicker from '@/components/admin/compound/PicturePicker';
 import { callApi } from '@/components/admin/compound/shared';
 import type { PictureCard } from '@/lib/compound/picture-types';
 
-interface Props { slots: { id: string; label: string }[]; sources: string[]; onChange: (sources: string[]) => void }
+interface Props { slots: { id: string; label: string; pets?: string[] }[]; sources: string[]; onChange: (sources: string[]) => void }
 
 export default function SlotPictures({ slots, sources, onChange }: Props) {
   const [cards, setCards] = useState<Record<string, PictureCard | null>>({});
@@ -43,13 +43,19 @@ export default function SlotPictures({ slots, sources, onChange }: Props) {
           const id = wanted[i];
           const known = id in cards;
           const card = known ? cards[id] : null;
+          const m = Array.isArray(s.pets) && s.pets.length > 1 ? s.pets.length : 1;
+          const n = card?.pets;
           return (
             <div key={s.id} className="space-y-1.5 rounded border border-gray-200 p-2">
               <h3 className="text-sm font-medium text-gray-900">{s.label}</h3>
+              {m > 1 && <p className="text-xs text-gray-500">Holds: {(s.pets ?? []).join(', ')}</p>}
               <div className="flex h-32 w-32 items-center justify-center overflow-hidden rounded bg-gray-100 text-xs text-gray-500">
                 {card?.thumbUrl ? <img src={card.thumbUrl} alt={card.title} className="h-full w-full object-cover" /> : !id ? 'No picture yet' : known ? '' : 'Loading…'}
               </div>
               {card && <p className="text-xs text-gray-700">{card.title}{card.breed ? ` · ${card.breed}` : ''}</p>}
+              {card && typeof n === 'number' && n !== m && (
+                <p role="status" className="text-xs text-amber-700">{`This picture has ${n} ${n === 1 ? 'pet' : 'pets'}, but this slot needs ${m}. Choose a picture with ${m} ${m === 1 ? 'pet' : 'pets'}.`}</p>
+              )}
               {id && known && !card && <p role="alert" className="text-xs text-red-700">This picture was not found. Choose another.</p>}
               <Button type="button" size="sm" variant="outline" onClick={() => setPicking(i)}>Choose picture</Button>
             </div>

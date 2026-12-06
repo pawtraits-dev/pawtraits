@@ -124,11 +124,17 @@ export interface Layout { background: BackgroundDef | null; safe: Safe; layers: 
 export interface LayoutPatch { background?: Record<string, unknown> | null; safe?: Partial<Safe>; items?: Record<string, Record<string, unknown>> }
 
 export type VariableDef =
-  | { key: string; kind: 'name'; label: string; maxLength: number; slot: string }
+  | { key: string; kind: 'name'; label: string; maxLength: number; slot: string;
+      /** which pet of the slot, 1 = leftmost; absent = 1 */
+      pet?: number }
   | { key: string; kind: 'choice'; label: string; list: string; default?: string }
   | { key: string; kind: 'date'; label: string; format: 'long-upper' };
 
-export interface SlotDef { id: string; label: string }
+export interface SlotDef {
+  id: string; label: string;
+  /** Labels of the pets this slot's picture holds, left to right (2 to 4), e.g. ['Left pet', 'Right pet']. Absent: one pet, labelled by `label`. */
+  pets?: string[];
+}
 
 export interface TemplateDefinition {
   schema: 1;

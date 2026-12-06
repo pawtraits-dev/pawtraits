@@ -265,6 +265,8 @@ export function validateDefinition(raw: unknown, choiceListKeys: string[]): Vali
   }
   // slots
   const slotIds: string[] = [];
+  const petsOfSlot: Record<string, number> = {};   // pets per slot id (1 for a slot without a valid pets list)
+  let totalPetCount = 0;
   if (!Array.isArray(raw.slots) || raw.slots.length < 1 || raw.slots.length > MAX_SLOTS) err(`slots must hold 1 to ${MAX_SLOTS} slots`);
   else raw.slots.forEach((s, i) => {
     if (!isObj(s)) { err(`slots[${i}] must be a slot`); return; }
@@ -272,7 +274,16 @@ export function validateDefinition(raw: unknown, choiceListKeys: string[]): Vali
     else if (slotIds.includes(s.id)) err(`slots[${i}].id "${s.id}" is used twice`);
     else slotIds.push(s.id);
     if (typeof s.label !== 'string' || !s.label.trim()) err(`slots[${i}].label must not be empty`);
+    let count = 1;
+    if (s.pets !== undefined) {
+      if (!Array.isArray(s.pets) || s.pets.length < 2 || s.pets.length > MAX_SLOTS
+        || !s.pets.every(l => typeof l === 'string' && l.trim() !== '' && l.length <= 40)) err(`slots[${i}].pets must list 2 to 4 pet labels`);
+      else count = s.pets.length;
+    }
+    totalPetCount += count;
+    if (typeof s.id === 'string') petsOfSlot[s.id] = petsOfSlot[s.id] ?? count;
   });
+  if (totalPetCount > MAX_SLOTS) err(`the slots hold more than ${MAX_SLOTS} pets`);
   // colours
   const colourKeys: string[] = [];
   if (!isObj(raw.colours)) err('colours must be an object');
@@ -284,6 +295,7 @@ export function validateDefinition(raw: unknown, choiceListKeys: string[]): Vali
   // variables
   const varKeys: string[] = [];
   const nameCount: Record<string, number> = {};
+  const petNameCount: Record<string, number> = {};   // `${slot}#${pet}`
   if (!Array.isArray(raw.variables)) err('variables must be a list');
   else raw.variables.forEach((v, i) => {
     const p = `variables[${i}]`;
@@ -294,7 +306,12 @@ export function validateDefinition(raw: unknown, choiceListKeys: string[]): Vali
     if (typeof v.label !== 'string' || !v.label.trim()) err(`${p}.label must not be empty`);
     if (v.kind === 'name') {
       if (typeof v.slot !== 'string' || !slotIds.includes(v.slot)) err(`${p}.slot must be one of the template slots`);
-      else nameCount[v.slot] = (nameCount[v.slot] ?? 0) + 1;
+      else {
+        nameCount[v.slot] = (nameCount[v.slot] ?? 0) + 1;
+        const count = petsOfSlot[v.slot] ?? 1;
+        if (v.pet !== undefined && !(Number.isInteger(v.pet) && (v.pet as number) >= 1 && (v.pet as number) <= count)) err(`${p}.pet must be a whole number from 1 to ${count}`);
+        else { const k = `${v.slot}#${v.pet ?? 1}`; petNameCount[k] = (petNameCount[k] ?? 0) + 1; }
+      }
       if (!(Number.isInteger(v.maxLength) && (v.maxLength as number) >= 1 && (v.maxLength as number) <= 16)) err(`${p}.maxLength must be between 1 and 16`);
     } else if (v.kind === 'choice') {
       if (typeof v.list !== 'string' || !choiceListKeys.includes(v.list)) err(`${p}.list "${String(v.list)}" is not a choice list that exists`);
@@ -302,7 +319,11 @@ export function validateDefinition(raw: unknown, choiceListKeys: string[]): Vali
       if (v.format !== 'long-upper') err(`${p}.format must be long-upper`);
     } else err(`${p}.kind must be name, choice or date`);
   });
-  for (const s of slotIds) if (nameCount[s] !== 1) err(`slot "${s}" must have exactly one name variable`);
+  slotIds.forEach(s => {
+    const count = petsOfSlot[s] ?? 1;
+    if (count === 1) { if (nameCount[s] !== 1) err(`slot "${s}" must have exactly one name variable`); }
+    else for (let n = 1; n <= count; n++) if (petNameCount[`${s}#${n}`] !== 1) err(`slot "${s}" pet ${n} must have exactly one name variable`);
+  });
 
   const ctx: Ctx = {
     slotIds, colourKeys, varKeys, hasName1: varKeys.includes('name_1'), errors, warnings,

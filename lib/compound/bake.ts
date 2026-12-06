@@ -6,6 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { catalogVariants, registerCloudinaryImage } from '@/lib/catalog/register-image';
 import { cleanDescriptionTitle } from '@/lib/catalogue/title-hygiene';
 import { subjectsForSlots, withCompoundTag } from './admin-rules';
+import { petBreedIds } from './pets';
 import { validateDefinition, validateOverrides } from './definition';
 import { editorGeometry, shapeCanvas, type EditorGeometry } from './layout';
 import { encodeCanvas, loadSpecImages, nodeMeasurer, renderToCanvas } from './render-server';
@@ -139,11 +140,11 @@ export async function bakeDesign(
   if (problems.length > 0) return { ok: false, problems };
 
   // Slot sources: breed, theme and style come from the first; every slot's breed becomes a subject
-  const { data: srcRows, error: srcErr } = await db.from('image_catalog').select('id, breed_id, theme_id, style_id').in('id', input.slotSources);
+  const { data: srcRows, error: srcErr } = await db.from('image_catalog').select('id, breed_id, theme_id, style_id, subjects, generation_parameters').in('id', input.slotSources);
   if (srcErr) throw new Error(`slot sources: ${srcErr.message}`);
   const srcOf = new Map<string, any>((srcRows ?? []).map((r: any) => [r.id as string, r]));
   const first = srcOf.get(input.slotSources[0]);
-  const subjects = subjectsForSlots(input.slotSources.map(id => (srcOf.get(id)?.breed_id as string | null) ?? null));
+  const subjects = subjectsForSlots(petBreedIds(resolved.definition.slots, input.slotSources.map(id => srcOf.get(id))));
 
   // Format for a new design: the active Portrait 2:3 (or Landscape 3:2) with the lowest sort order
   let formatId: string | null = null;
