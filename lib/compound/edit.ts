@@ -59,6 +59,14 @@ export function parentOf(layout: Layout, id: string): string | null {
   }
   return null;
 }
+/** The id of the row that holds the cell, else null */
+export function parentRowOf(layout: Layout, cellId: string): string | null {
+  for (const l of layout.layers) {
+    if (l.type !== 'stack') continue;
+    for (const it of l.items) if (it.type === 'row' && it.cells.some(c => c.id === cellId)) return it.id;
+  }
+  return null;
+}
 /** Ids of the stack's items and of the cells of its rows (rows and spacers included) */
 export function descendantIds(layout: Layout, stackId: string): string[] {
   const s = layout.layers.find(l => l.id === stackId);
@@ -268,7 +276,8 @@ const boxChanges = (id: string, f: number): Change[] => {
     const box = b(item); if (!box) return undefined;
     const x = num(box[k]), size = num(box[d]);
     if (x === null || size === null) return undefined;
-    return clamp(x + (size - Math.min(1, size * f)) / 2, 0, 1);
+    const next = Math.min(1, size * f);
+    return clamp(x + (size - next) / 2, 0, 1 - next); // the box stays inside the frame: x + w <= 1
   };
   return [
     { id, path: ['box', 'x'], compute: pos('x', 'w') },

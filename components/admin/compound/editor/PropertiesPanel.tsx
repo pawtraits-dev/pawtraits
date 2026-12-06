@@ -6,18 +6,23 @@ import { setChange, variableTokens, type Block, type Change, type Scope } from '
 import { FONT_FILES } from '@/lib/compound/fonts';
 import { FONT_KEYS, type Shape, type TemplateDefinition } from '@/lib/compound/types';
 import {
-  LETTER_SIZE_SPEC, RULE_LENGTH_SPEC, TEXT_WIDTH_SPEC, THICKNESS_SPEC, colourHex, displayValue, insertAt, storedValue, type NumberSpec,
+  LETTER_SIZE_SPEC, PHOTO_SHAPES, RULE_LENGTH_SPEC, SPACE_BELOW_SPEC, TEXT_WIDTH_SPEC, THICKNESS_SPEC, colourHex, currentPhotoShape, displayValue, insertAt, storedValue, type NumberSpec,
 } from './ui-logic';
 
 interface Props {
   mode: 'template' | 'design'; shape: Shape; scope: Scope; block: Block | null; item: Record<string, unknown> | null; drawn: boolean;
   definition: TemplateDefinition; onChanges(changes: Change[], key?: string): void; onResize(bigger: boolean): void;
   onFocusSide(side: 'top' | 'bottom' | 'left' | 'right'): void; onSelectParent(): void; onReset(): void; canReset: boolean;
+  /** the row holding the selected piece (null when it is not in a row) and that row's Space below as stored */
+  rowId: string | null; rowGap: unknown;
+  /** a picture drawn narrower than asked because the height ran out */
+  heightLimited: boolean;
 }
 
 const BTN = 'inline-flex h-9 items-center justify-center rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40';
 const LABEL = 'block text-xs font-medium text-gray-700';
 const HELP = 'text-xs text-gray-500';
+const SPACE_HELP = 'Less space between lines leaves more room for the photo.';
 
 /** A number in friendly units; applies as you type when the value is a number, clamping to the range */
 function NumberField({ label, help, spec, step, stored, onCommit }: { label: string; help?: string; spec: NumberSpec; step: number; stored: unknown; onCommit(v: number): void }) {
@@ -68,7 +73,7 @@ function Colours({ item, definition, onPick }: { item: Record<string, unknown>; 
 }
 
 export default function PropertiesPanel({
-  mode, shape, scope, block, item, drawn, definition, onChanges, onResize, onFocusSide, onSelectParent, onReset, canReset,
+  mode, shape, scope, block, item, drawn, definition, onChanges, onResize, onFocusSide, onSelectParent, onReset, canReset, rowId, rowGap, heightLimited,
 }: Props) {
   const input = useRef<HTMLInputElement>(null);
   if (!block || !item) {
@@ -134,6 +139,7 @@ export default function PropertiesPanel({
           <Colours item={item} definition={definition} onPick={v => set(['colour'], v)} />
           <NumberField label="Letter size" help="Largest size, as a share of the picture height. Long words shrink to fit." spec={LETTER_SIZE_SPEC} step={0.1} stored={sizeMax} onCommit={v => set(['size', 'max'], v, `field:${id}:size`)} />
           <NumberField label="Width" help="Share of the group's width the words may use." spec={TEXT_WIDTH_SPEC} step={1} stored={item.width} onCommit={v => set(['width'], v, `field:${id}:width`)} />
+          {!rowId && <NumberField label="Space below" help={SPACE_HELP} spec={SPACE_BELOW_SPEC} step={0.5} stored={item.gapAfter ?? 0} onCommit={v => set(['gapAfter'], v, `field:${id}:gapAfter`)} />}
           <label className="flex items-center gap-2 text-sm text-gray-800">
             <input type="checkbox" checked={item.case === 'upper'} onChange={e => set(['case'], e.target.checked ? 'upper' : 'none')} className="h-4 w-4" />
             Capital letters
@@ -155,6 +161,7 @@ export default function PropertiesPanel({
           <Colours item={item} definition={definition} onPick={v => set(['colour'], v)} />
           <NumberField label="Length" spec={RULE_LENGTH_SPEC} step={1} stored={item.width} onCommit={v => set(['width'], v, `field:${id}:width`)} />
           <NumberField label="Thickness" help="In tenths of a percent of the height." spec={THICKNESS_SPEC} step={0.1} stored={item.thickness} onCommit={v => set(['thickness'], v, `field:${id}:thickness`)} />
+          <NumberField label="Space below" help={SPACE_HELP} spec={SPACE_BELOW_SPEC} step={0.5} stored={item.gapAfter ?? 0} onCommit={v => set(['gapAfter'], v, `field:${id}:gapAfter`)} />
           {resizeButtons}
         </>
       )}
@@ -173,6 +180,27 @@ export default function PropertiesPanel({
           {block.kind === 'cell-picture' && (
             <>
               <NumberField label="Width" spec={TEXT_WIDTH_SPEC} step={1} stored={item.width} onCommit={v => set(['width'], v, `field:${id}:width`)} />
+              <div className="space-y-1" role="group" aria-label="Photo shape">
+                <span className={LABEL}>Photo shape</span>
+                <div className="flex flex-wrap gap-2">
+                  {PHOTO_SHAPES.map(sh => {
+                    const on = currentPhotoShape(item.aspect) === sh.aspect;
+                    return (
+                      <button key={sh.aspect} type="button" aria-pressed={on} className={`${BTN} ${on ? 'border-purple-600 bg-purple-50' : ''}`} onClick={() => set(['aspect'], sh.aspect)}>{sh.label}</button>
+                    );
+                  })}
+                </div>
+                <span className={`${HELP} block`}>A squarer photo can be wider in the same height.</span>
+              </div>
+              {rowId && (
+                <NumberField label="Space below the photos" help={SPACE_HELP} spec={SPACE_BELOW_SPEC} step={0.5} stored={rowGap ?? 0}
+                  onCommit={v => onChanges(setChange(rowId, ['gapAfter'], v), `field:${rowId}:gapAfter`)} />
+              )}
+              {heightLimited && (
+                <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+                  This photo is as big as the space allows. To make it bigger: make the words smaller, reduce Space below, choose a squarer Photo shape, or select the whole poster (Select the group) and press Bigger.
+                </p>
+              )}
               {resizeButtons}
             </>
           )}

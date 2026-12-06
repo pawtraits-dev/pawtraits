@@ -1,10 +1,14 @@
 // Run: npx tsx scripts/test-compound-editor.ts   (no network)
 import {
-  applyChanges, blocksOf, checkDoc, descendantIds, findItem, focusChanges, hasOwnChanges, moveChanges, parentOf, resetItem,
+  applyChanges, blocksOf, checkDoc, descendantIds, findItem, focusChanges, hasOwnChanges, moveChanges, parentOf, parentRowOf, resetItem,
   resizeChanges, resolved, setChange, variableTokens, type Block, type EditDoc,
 } from '../lib/compound/edit';
 import { BIG_STEP, SMALL_STEP, applyGeoOp, clampDelta, hitTest, planMove, replay, stepPx } from '../lib/compound/edit-geometry';
 import { COALESCE_MS, HISTORY_LIMIT, canRedo, canUndo, pushHistory, redo, startHistory, undo } from '../lib/compound/history';
+import { validateDefinition, validateOverrides } from '../lib/compound/definition';
+import { SPACE_BELOW_SPEC, photoIsHeightLimited, currentPhotoShape, PHOTO_SHAPES, storedValue } from '../components/admin/compound/editor/ui-logic';
+import { editorGeometry, layoutSpec, shapeCanvas, type TextMeasurer } from '../lib/compound/layout';
+import { buildRenderSpec } from '../lib/compound/spec';
 import { STARTER_TEMPLATES } from '../lib/compound/starters';
 import type { EditorGeometry, Place } from '../lib/compound/layout';
 import type { TemplateDefinition } from '../lib/compound/types';
@@ -346,6 +350,106 @@ const item = (doc: EditDoc, shape: '2:3' | '3:4', id: string): any => findItem(r
   let big = startHistory(0);
   for (let i = 1; i <= 150; i++) big = pushHistory(big, i, { at: i * 5000 });
   ok('limit 100', big.past.length === HISTORY_LIMIT && big.past[0] === 50 && big.present === 150, big.past.length);
+}
+
+// ---- photo controls: shape, space below, size limit, poster Bigger ----
+{
+  const def = starter('wanted');
+  const layout = resolved(tdoc(def))['2:3']!;
+  ok('parentRowOf a photo', parentRowOf(layout, 'photo1') === 'photos');
+  ok('parentRowOf a stack-level item is null', parentRowOf(layout, 'name') === null && parentRowOf(layout, 'poster') === null && parentRowOf(layout, 'nope') === null);
+  const pair = starter('wanted-pair');
+  ok('parentRowOf pair names', parentRowOf(resolved(tdoc(pair))['2:3']!, 'name2') === 'names');
+
+  // aspect: both scopes, this shape only, design overrides
+  const ph = (aspect: number) => setChange('photo1', ['aspect'], aspect);
+  let d = applyChanges(tdoc(def), '2:3', 'both', ph(1));
+  ok('aspect both: master', item(d, '2:3', 'photo1').aspect === 1 && item(d, '3:4', 'photo1').aspect === 1 && !patchItems(d).photo1);
+  d = applyChanges(tdoc(def), '3:4', 'shape', ph(1.25));
+  ok('aspect 3:4 only: patch', item(d, '3:4', 'photo1').aspect === 1.25 && item(d, '2:3', 'photo1').aspect === 0.8 && patchItems(d).photo1.aspect === 1.25);
+  d = applyChanges(tdoc(def), '2:3', 'shape', ph(0.75));
+  ok('aspect 2:3 only keeps 3:4 at 0.8', item(d, '2:3', 'photo1').aspect === 0.75 && item(d, '3:4', 'photo1').aspect === 0.8 && patchItems(d).photo1.aspect === 0.8);
+  d = applyChanges(ddoc(def), '2:3', 'both', ph(1));
+  ok('aspect design both: overrides', !!d.overrides['2:3']?.items?.photo1 && (d.overrides['2:3'].items as any).photo1.aspect === 1 && (d.overrides['3:4']!.items as any).photo1.aspect === 1 && eq(d.definition, def));
+  ok('aspect design resolves', item(d, '2:3', 'photo1').aspect === 1 && item(d, '3:4', 'photo1').aspect === 1);
+  ok('aspect design validates', validateOverrides(d.definition, d.overrides).length === 0);
+  ok('aspect template validates', validateDefinition(applyChanges(tdoc(def), '2:3', 'both', ph(1.25)).definition, KEYS).ok);
+  d = applyChanges(ddoc(def), '3:4', 'shape', ph(1));
+  ok('aspect design this shape only', !d.overrides['2:3'] && (d.overrides['3:4']!.items as any).photo1.aspect === 1);
+  const back = applyChanges(d, '3:4', 'shape', ph(0.8));
+  ok('aspect back to the template value tidies the override', eq(back.overrides, {}), back.overrides);
+
+  // photo shape buttons
+  ok('shape buttons', eq(PHOTO_SHAPES.map(s => s.aspect), [0.75, 0.8, 1, 1.25]));
+  ok('current shape matches to 2 decimals', currentPhotoShape(0.8) === 0.8 && currentPhotoShape(0.8004) === 0.8 && currentPhotoShape(1) === 1 && currentPhotoShape(1.25) === 1.25 && currentPhotoShape(0.75) === 0.75);
+  ok('custom shape presses none', currentPhotoShape(0.9) === null && currentPhotoShape(undefined) === null && currentPhotoShape('x') === null);
+
+  // Space below
+  ok('space below spec', storedValue('2.5', SPACE_BELOW_SPEC) === 0.025 && storedValue('0', SPACE_BELOW_SPEC) === 0 && storedValue('50', SPACE_BELOW_SPEC) === 0.2 && storedValue('-3', SPACE_BELOW_SPEC) === 0);
+  d = applyChanges(tdoc(def), '2:3', 'both', setChange('name', ['gapAfter'], 0.01));
+  ok('space below on text', item(d, '2:3', 'name').gapAfter === 0.01 && item(d, '3:4', 'name').gapAfter === 0.01);
+  d = applyChanges(tdoc(def), '2:3', 'both', setChange('rule', ['gapAfter'], 0));
+  ok('space below on rule', item(d, '2:3', 'rule').gapAfter === 0);
+  const rowId = parentRowOf(layout, 'photo1')!;
+  d = applyChanges(ddoc(def), '2:3', 'both', setChange(rowId, ['gapAfter'], 0.005));
+  ok('space below the photos writes the row', (d.overrides['2:3']!.items as any).photos.gapAfter === 0.005 && !(d.overrides['2:3']!.items as any).photo1 && item(d, '3:4', 'photos').gapAfter === 0.005);
+  ok('space below validates', validateOverrides(d.definition, d.overrides).length === 0);
+
+  // photoIsHeightLimited, pure
+  ok('limited: drawn narrower', photoIsHeightLimited(500, 1000, 0.6));
+  ok('not limited: exact', !photoIsHeightLimited(600, 1000, 0.6));
+  ok('not limited: within 2 %', !photoIsHeightLimited(589, 1000, 0.6));
+  ok('limited: just over 2 %', photoIsHeightLimited(587, 1000, 0.6));
+  ok('not limited: junk', !photoIsHeightLimited(NaN, 1000, 0.6) && !photoIsHeightLimited(10, 0, 0.6));
+
+  // with a real layout run of the Wanted starter
+  const fake: TextMeasurer = { measure: (text, _f, size) => ({ width: 0.6 * size * text.length, ascent: 0.7 * size, descent: /[gjpqy,]/.test(text) ? 0.2 * size : 0 }) };
+  const geom = (doc: EditDoc, shape: '2:3' | '3:4' = '2:3') => {
+    const lay = resolved(doc)[shape]!;
+    const spec = buildRenderSpec({
+      template: { id: 't', key: 'k' }, versionId: 'v', definition: { ...doc.definition, layouts: { '2:3': lay, '3:4': {} } }, designId: 'd', overrides: undefined,
+      values: { name_1: 'Daisy', charge: 'SNACK THIEF', reward: 'ONE BISCUIT' }, slots: [{ slot: 'pet1', publicId: 'test/pet1', width: 800, height: 1000 }],
+    });
+    const c = shapeCanvas('2:3', 1000);
+    return editorGeometry(layoutSpec(spec, { shape: '2:3', width: c.width, height: c.height }, fake));
+  };
+  const limited = (doc: EditDoc) => {
+    const g = geom(doc), lay = resolved(doc)['2:3']!;
+    const cell = findItem(lay, 'photo1')!;
+    return { g, yes: photoIsHeightLimited(g.places.photo1.rect.w, g.places.poster.rect.w, cell.width as number) };
+  };
+  const base = limited(tdoc(def));
+  ok('wanted starter: photo drawn', !!base.g.places.photo1 && !!base.g.places.poster);
+  ok('wanted starter: 0.58 wide photo is not limited', !base.yes, [base.g.places.photo1.rect, base.g.places.poster.rect]);
+  let wide = tdoc(def);
+  wide = applyChanges(wide, '2:3', 'both', setChange('photo1', ['width'], 0.95));
+  wide = applyChanges(wide, '2:3', 'both', ph(0.75));
+  const lw = limited(wide);
+  ok('wanted: a very wide photo is height limited', lw.yes, [lw.g.places.photo1.rect, lw.g.places.poster.rect]);
+  const sq = limited(applyChanges(wide, '2:3', 'both', ph(1.25)));
+  ok('wanted: a squarer photo makes the same photo less limited', sq.g.places.photo1.rect.w > lw.g.places.photo1.rect.w, [sq.g.places.photo1.rect.w, lw.g.places.photo1.rect.w]);
+  const lessGap = limited(applyChanges(applyChanges(wide, '2:3', 'both', setChange('photos', ['gapAfter'], 0)), '2:3', 'both', setChange('name', ['gapAfter'], 0)));
+  ok('wanted: less space below gives a bigger photo', lessGap.g.places.photo1.rect.h >= lw.g.places.photo1.rect.h);
+
+  // Bigger on the poster group reaches the full content box and stays inside
+  let pd = tdoc(def);
+  const poster = blockOf(def, 'poster');
+  for (let i = 0; i < 6; i++) pd = applyChanges(pd, '2:3', 'both', resizeChanges(poster, resolved(pd)['2:3']!, 1.08));
+  const box = item(pd, '2:3', 'poster').box;
+  ok('poster Bigger reaches the full box', near(box.x, 0) && near(box.y, 0) && near(box.w, 1) && near(box.h, 1), box);
+  ok('poster Bigger stays inside 0..1', box.x >= 0 && box.y >= 0 && box.x + box.w <= 1 + 1e-9 && box.y + box.h <= 1 + 1e-9, box);
+  // an off-centre box cannot grow past the edge
+  const off = tdoc(starter('wanted'));
+  (off.definition.layouts['2:3'].layers[0] as any).box = { x: 0.5, y: 0.5, w: 0.5, h: 0.5 };
+  let od = off;
+  for (let i = 0; i < 4; i++) od = applyChanges(od, '2:3', 'both', resizeChanges(poster, resolved(od)['2:3']!, 1.08));
+  const ob = item(od, '2:3', 'poster').box;
+  ok('off-centre box stays inside', ob.x >= 0 && ob.y >= 0 && ob.x + ob.w <= 1 + 1e-9 && ob.y + ob.h <= 1 + 1e-9, ob);
+  // Smaller then Bigger from the standard box keeps it inside
+  let sd = tdoc(def);
+  sd = applyChanges(sd, '2:3', 'both', resizeChanges(poster, resolved(sd)['2:3']!, 1 / 1.08));
+  const sb = item(sd, '2:3', 'poster').box;
+  ok('poster Smaller shrinks the box', sb.w < 1 && sb.h < 0.88);
 }
 
 console.log(`compound editor: ${pass} passed${fail ? `, ${fail} FAILED` : ''}`);
