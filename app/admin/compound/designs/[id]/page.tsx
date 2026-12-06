@@ -12,6 +12,7 @@ import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import PreviewPanel from '@/components/admin/compound/PreviewPanel';
 import ValuesForm from '@/components/admin/compound/ValuesForm';
+import SlotPictures from '@/components/admin/compound/SlotPictures';
 import { exampleValues, parseJson } from '@/components/admin/compound/json-edit';
 import { MIGRATION_MESSAGE, callApi, errorLines, jsonInit } from '@/components/admin/compound/shared';
 import type { ChoiceList, TemplateDefinition } from '@/lib/compound/types';
@@ -134,15 +135,7 @@ export default function DesignPage() {
         <>
           <section className="space-y-2">
             <h2 className="text-lg font-semibold text-gray-900">Pictures</h2>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {slots.map((s, i) => (
-                <label key={s.id} className="block text-xs text-gray-700">{s.label}
-                  <input value={sources[i] ?? ''} onChange={e => setSources(prev => { const n = slots.map((_, j) => prev[j] ?? ''); n[i] = e.target.value; return n; })}
-                    className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 font-mono text-xs text-gray-900" />
-                </label>
-              ))}
-            </div>
-            <p className="text-xs text-gray-500">Paste the id of a hidden catalogue design (Image Catalog &gt; Image Details).</p>
+            <SlotPictures slots={slots} sources={sources} onChange={setSources} />
           </section>
 
           <section className="space-y-2">
@@ -162,7 +155,7 @@ export default function DesignPage() {
             <h2 className="text-lg font-semibold text-gray-900">Preview</h2>
             {complete
               ? <PreviewPanel templateId={templateId} slotSources={slotSources} overrides={overrides.ok ? overrides.value : undefined} values={values} shapes={shapes} />
-              : <p className="text-xs text-gray-600">Add a picture id for every slot to see a preview.</p>}
+              : <p className="text-xs text-gray-600">Choose a picture for every pet to see a preview.</p>}
             <div className="space-y-1">
               <Button size="sm" variant="outline" disabled={!complete || check.busy} onClick={checkOptions}>{check.busy ? 'Checking…' : 'Check every option'}</Button>
               {check.error && <ul role="alert" className="list-disc pl-4 text-xs text-red-700">{check.error.map((e, i) => <li key={i}>{e}</li>)}</ul>}

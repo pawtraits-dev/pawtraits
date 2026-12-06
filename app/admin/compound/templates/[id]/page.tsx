@@ -12,6 +12,8 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
 import PreviewPanel from '@/components/admin/compound/PreviewPanel';
 import ValuesForm from '@/components/admin/compound/ValuesForm';
+import SlotPictures from '@/components/admin/compound/SlotPictures';
+import BackgroundChooser from '@/components/admin/compound/BackgroundChooser';
 import { exampleValues, parseJson, withBackground, withContentBox } from '@/components/admin/compound/json-edit';
 import { MIGRATION_MESSAGE, callApi, errorLines, jsonInit } from '@/components/admin/compound/shared';
 import type { ChoiceList, TemplateDefinition } from '@/lib/compound/types';
@@ -41,7 +43,6 @@ export default function TemplatePage() {
   const [saving, setSaving] = useState(false);
   const [sources, setSources] = useState<string[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
-  const [bgFile, setBgFile] = useState<{ publicId: string; width: number; height: number } | null>(null);
   const [toolMsg, setToolMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [toolBusy, setToolBusy] = useState<string | null>(null);
   const [redraw, setRedraw] = useState<{ busy: boolean; text: string; ok: boolean } | null>(null);
@@ -70,6 +71,8 @@ export default function TemplatePage() {
   const slots = def && Array.isArray(def.slots) ? def.slots : [];
   const shapes = (def && Array.isArray(def.shapes) && def.shapes.length ? def.shapes : ['2:3']) as ('2:3' | '3:4')[];
   const slotSources = slots.map((_, i) => sources[i] ?? '');
+  const bgNow = parsed.ok ? (parsed.value as any)?.layouts?.['2:3']?.background : null;
+  const bgPublicId: string | null = bgNow && bgNow.kind === 'image' && typeof bgNow.publicId === 'string' && bgNow.publicId ? bgNow.publicId : null;
   const ready = slotSources.length > 0 && slotSources.every(s => s.trim() !== '');
 
   const save = async () => {
@@ -84,31 +87,27 @@ export default function TemplatePage() {
     load();
   };
 
-  const upload = async (file: File | undefined) => {
-    if (!file) return;
-    setToolBusy('upload'); setToolMsg(null); setBgFile(null);
-    const fd = new FormData(); fd.append('file', file);
-    const r = await callApi<any>('/api/admin/compound/assets', { method: 'POST', body: fd });
-    setToolBusy(null);
-    if (r.unavailable) { setUnavailable(true); return; }
-    if (!r.ok) { setToolMsg({ ok: false, text: errorLines(r.data).join(' ') }); return; }
-    setBgFile({ publicId: r.data.publicId, width: r.data.width, height: r.data.height });
-  };
-  const useBackground = () => {
-    if (!bgFile) return;
-    try { setText(withBackground(text, bgFile)); setToolMsg({ ok: true, text: 'Background set. Press Save as new version to keep it.' }); }
-    catch (e) { setToolMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not set the background' }); }
-  };
-  const findEdges = async () => {
-    const bg = parsed.ok ? (parsed.value as any)?.layouts?.['2:3']?.background : null;
-    if (!bg || bg.kind !== 'image' || !bg.publicId) { setToolMsg({ ok: false, text: 'Use a background picture first.' }); return; }
+  /** Finds the paper edges of a background and writes them into the given definition text. */
+  const findEdges = async (definitionText: string, publicId: string, okText = 'Paper edges found. Check the preview, then save.') => {
     setToolBusy('edges'); setToolMsg(null);
-    const r = await callApi<any>('/api/admin/compound/detect-box', jsonInit('POST', { publicId: bg.publicId }));
+    const r = await callApi<any>('/api/admin/compound/detect-box', jsonInit('POST', { publicId }));
     setToolBusy(null);
     if (r.unavailable) { setUnavailable(true); return; }
     if (!r.ok || !r.data.box) { setToolMsg({ ok: false, text: errorLines(r.data).join(' ') }); return; }
-    try { setText(withContentBox(text, r.data.box)); setToolMsg({ ok: true, text: 'Paper edges found. Check the preview, then save.' }); }
+    try { setText(withContentBox(definitionText, r.data.box)); setToolMsg({ ok: true, text: okText }); }
     catch (e) { setToolMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not set the paper edges' }); }
+  };
+  const chooseBackground = async (bg: { publicId: string; width: number; height: number }) => {
+    let next: string;
+    try { next = withBackground(text, bg); }
+    catch (e) { setToolMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not set the background' }); return; }
+    setText(next);
+    await findEdges(next, bg.publicId, 'Background set and paper edges found. Check the preview, then save.');
+  };
+  const findEdgesNow = () => {
+    const bg = parsed.ok ? (parsed.value as any)?.layouts?.['2:3']?.background : null;
+    if (!bg || bg.kind !== 'image' || !bg.publicId) { setToolMsg({ ok: false, text: 'Use a background picture first.' }); return; }
+    findEdges(text, bg.publicId);
   };
 
   const redrawAll = async () => {
@@ -170,33 +169,18 @@ export default function TemplatePage() {
 
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-gray-900">Background tools</h2>
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <label className="text-xs text-gray-700">Upload background picture
-            <input type="file" accept="image/*" onChange={e => upload(e.target.files?.[0])} className="mt-0.5 block text-xs" />
-          </label>
-          {toolBusy === 'upload' && <Loader2 className="h-4 w-4 animate-spin" />}
-          {bgFile && <span className="text-xs text-gray-700">{bgFile.width} × {bgFile.height} pixels</span>}
-          <Button size="sm" variant="outline" disabled={!bgFile || !parsed.ok} onClick={useBackground}>Use as background</Button>
-          <Button size="sm" variant="outline" disabled={!parsed.ok || toolBusy === 'edges'} onClick={findEdges}>{toolBusy === 'edges' ? 'Looking…' : 'Find the paper edges'}</Button>
-        </div>
+        <BackgroundChooser publicId={bgPublicId} onChoose={chooseBackground} onFindEdges={findEdgesNow} busy={toolBusy} />
         {toolMsg && <p role={toolMsg.ok ? 'status' : 'alert'} className={`text-xs ${toolMsg.ok ? 'text-green-700' : 'text-red-700'}`}>{toolMsg.text}</p>}
       </section>
 
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-gray-900">Preview</h2>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {slots.map((s, i) => (
-            <label key={s.id} className="block text-xs text-gray-700">{s.label}: picture id
-              <input value={sources[i] ?? ''} onChange={e => setSources(prev => { const n = slots.map((_, j) => prev[j] ?? ''); n[i] = e.target.value.trim(); return n; })}
-                className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 font-mono text-xs text-gray-900" />
-            </label>
-          ))}
-        </div>
-        <p className="text-xs text-gray-500">Paste the id of a hidden catalogue design (Image Catalog &gt; Image Details).</p>
+        <p className="text-xs text-gray-500">Pictures used for the preview (borrowed from the first design that uses this template; choose others to try).</p>
+        <SlotPictures slots={slots} sources={sources} onChange={setSources} />
         <ValuesForm definition={def} lists={lists} values={values} onChange={setValues} />
         {ready
           ? <PreviewPanel templateId={id} definition={parsed.ok ? parsed.value : undefined} slotSources={slotSources} values={values} shapes={shapes} />
-          : <p className="text-xs text-gray-600">Add a picture id for every slot to see a preview.</p>}
+          : <p className="text-xs text-gray-600">Choose a picture for every pet to see a preview.</p>}
       </section>
 
       <section className="space-y-2">
