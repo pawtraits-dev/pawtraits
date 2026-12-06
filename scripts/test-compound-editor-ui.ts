@@ -1,6 +1,6 @@
 // Run: npx tsx scripts/test-compound-editor-ui.ts   (no network)
 import {
-  LETTER_SIZE_SPEC, RULE_LENGTH_SPEC, TEXT_WIDTH_SPEC, THICKNESS_SPEC, colourHex, displayValue, insertAt, pointerToCanvas, storedValue,
+  LETTER_SIZE_SPEC, PHOTO_SHAPES, RULE_LENGTH_SPEC, SPACE_BELOW_SPEC, TEXT_WIDTH_SPEC, THICKNESS_SPEC, colourHex, currentPhotoShape, displayValue, insertAt, photoIsHeightLimited, pointerToCanvas, storedValue,
 } from '../components/admin/compound/editor/ui-logic';
 
 let pass = 0, fail = 0;
@@ -37,6 +37,14 @@ ok('thickness display one decimal', displayValue(0.0025, THICKNESS_SPEC) === 2.5
 ok('thickness stored', storedValue('2.5', THICKNESS_SPEC) === 0.0025);
 ok('thickness clamp low', storedValue('0.1', THICKNESS_SPEC) === 0.0005);
 ok('thickness clamp high', storedValue('80', THICKNESS_SPEC) === 0.05);
+
+// space below, photo shape, size limit
+ok('space display', displayValue(0.025, SPACE_BELOW_SPEC) === 2.5);
+ok('space stored half step', storedValue('0.5', SPACE_BELOW_SPEC) === 0.005);
+ok('space clamp', storedValue('30', SPACE_BELOW_SPEC) === 0.2 && storedValue('-1', SPACE_BELOW_SPEC) === 0);
+ok('photo shape labels', PHOTO_SHAPES.map(s => s.label).join('|') === 'Tall (3:4)|Portrait (4:5)|Square|Wide (5:4)');
+ok('photo shape current', currentPhotoShape(0.8) === 0.8 && currentPhotoShape(0.62) === null);
+ok('photo limited', photoIsHeightLimited(400, 1000, 0.58) && !photoIsHeightLimited(580, 1000, 0.58));
 
 // insert token
 ok('insert middle', JSON.stringify(insertAt('Hello !', '{name}', 6, 6)) === JSON.stringify({ text: 'Hello {name}!', cursor: 12 }));

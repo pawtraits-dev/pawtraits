@@ -16,6 +16,31 @@ export const LETTER_SIZE_SPEC: NumberSpec = { scale: 100, lo: 0.2, hi: 50, decim
 export const TEXT_WIDTH_SPEC: NumberSpec = { scale: 100, lo: 5, hi: 100, decimals: 1 };
 export const RULE_LENGTH_SPEC: NumberSpec = { scale: 100, lo: 2, hi: 100, decimals: 1 };
 export const THICKNESS_SPEC: NumberSpec = { scale: 1000, lo: 0.5, hi: 50, decimals: 1 };
+/** Space below an item or row, as a share of the picture height */
+export const SPACE_BELOW_SPEC: NumberSpec = { scale: 100, lo: 0, hi: 20, decimals: 1 };
+
+/** The photo shapes offered for a picture cell: aspect = width / height */
+export const PHOTO_SHAPES: ReadonlyArray<{ label: string; aspect: number }> = [
+  { label: 'Tall (3:4)', aspect: 0.75 },
+  { label: 'Portrait (4:5)', aspect: 0.8 },
+  { label: 'Square', aspect: 1 },
+  { label: 'Wide (5:4)', aspect: 1.25 },
+];
+/** The shape button to show as pressed (matched to 2 decimals); null for a custom aspect */
+export function currentPhotoShape(aspect: unknown): number | null {
+  if (typeof aspect !== 'number' || !Number.isFinite(aspect)) return null;
+  const a = Math.round(aspect * 100) / 100;
+  const hit = PHOTO_SHAPES.find(s => Math.round(s.aspect * 100) / 100 === a);
+  return hit ? hit.aspect : null;
+}
+
+/** True when the photo was drawn narrower than asked because the height ran out (more than 2 % short).
+ *  drawnWidth: the photo's drawn width; groupWidth: the drawn width of the group (stack) holding it; cellWidth: the
+ *  photo's Width setting (share of the group's width). All widths in the same unit (canvas pixels). */
+export function photoIsHeightLimited(drawnWidth: number, groupWidth: number, cellWidth: number): boolean {
+  if (![drawnWidth, groupWidth, cellWidth].every(n => Number.isFinite(n)) || groupWidth <= 0 || cellWidth <= 0) return false;
+  return drawnWidth < cellWidth * groupWidth * 0.98;
+}
 
 const roundTo = (n: number, d: number) => { const p = Math.pow(10, d); return Math.round(n * p) / p; };
 
