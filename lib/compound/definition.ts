@@ -47,6 +47,11 @@ function validateLayout(layout: unknown, path: string, ctx: Ctx) {
     if (!isObj(v)) { err(p, 'must be { x, y }'); return; }
     num(v.x, `${p}.x`, 0, 1); num(v.y, `${p}.y`, 0, 1);
   };
+  const nudge = (v: unknown, p: string) => {
+    if (v === undefined) return;
+    if (!isObj(v)) { err(p, 'must be { x, y }'); return; }
+    num(v.x, `${p}.x`, -1, 1); num(v.y, `${p}.y`, -1, 1);
+  };
   const texture = (v: unknown, p: string) => {
     if (v === undefined) return;
     if (!isObj(v) || (v.type !== 'chalk' && v.type !== 'worn_ink')) { err(`${p}.type`, 'must be chalk or worn_ink'); return; }
@@ -170,6 +175,7 @@ function validateLayout(layout: unknown, path: string, ctx: Ctx) {
     if (t.lineGap !== undefined) num(t.lineGap, `${p}.lineGap`, 0, 2);
     texture(t.texture, `${p}.texture`);
     if (t.gapAfter !== undefined) num(t.gapAfter, `${p}.gapAfter`, 0, 1);
+    nudge(t.nudge, `${p}.nudge`);
   };
 
   layout.layers.forEach((layer, li) => {
@@ -202,6 +208,7 @@ function validateLayout(layout: unknown, path: string, ctx: Ctx) {
           num(item.thickness, `${ip}.thickness`, 0, 0.05, { loExcl: true });
           texture(item.texture, `${ip}.texture`);
           if (item.gapAfter !== undefined) num(item.gapAfter, `${ip}.gapAfter`, 0, 1);
+          nudge(item.nudge, `${ip}.nudge`);
         } else if (item.type === 'spacer') num(item.height, `${ip}.height`, 0, 0.5);
         else if (item.type === 'row') {
           num(item.gap, `${ip}.gap`, 0, 1);
@@ -218,6 +225,7 @@ function validateLayout(layout: unknown, path: string, ctx: Ctx) {
               num(cell.width, `${cp}.width`, 0, 1); num(cell.aspect, `${cp}.aspect`, 0.2, 5);
               if (cell.minHeight !== undefined) num(cell.minHeight, `${cp}.minHeight`, 0, 1);
               focus(cell.focus, `${cp}.focus`); effects(cell.effects, `${cp}.effects`); blend(cell.blend, `${cp}.blend`); border(cell.border, `${cp}.border`);
+              nudge(cell.nudge, `${cp}.nudge`);
             } else if (cell.type === 'text') textItem(cell, cp, true);
             else err(`${cp}.type`, 'must be picture or text');
           });

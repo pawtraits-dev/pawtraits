@@ -1,6 +1,6 @@
 /**
  * POST /api/admin/compound/preview { templateId, definition?, slotSources, overrides?, values, shape, longPx? }
- * One picture (JPEG data URL) and its layout problems. Nothing is saved or uploaded.
+ * One picture (JPEG data URL), its layout problems and `geometry` (where each layer and item was drawn). Nothing is saved or uploaded.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, serviceClient } from '@/lib/qr/server';

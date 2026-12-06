@@ -7,7 +7,7 @@ import { catalogVariants, registerCloudinaryImage } from '@/lib/catalog/register
 import { cleanDescriptionTitle } from '@/lib/catalogue/title-hygiene';
 import { subjectsForSlots, withCompoundTag } from './admin-rules';
 import { validateDefinition, validateOverrides } from './definition';
-import { shapeCanvas } from './layout';
+import { editorGeometry, shapeCanvas, type EditorGeometry } from './layout';
 import { encodeCanvas, loadSpecImages, nodeMeasurer, renderToCanvas } from './render-server';
 import { buildRenderSpec, fitProblems } from './spec';
 import { COMPOUND_MIGRATION, isCompoundMissing, loadChoiceLists, loadSlotSourcePictures, loadTemplate, loadTemplateVersion } from './server';
@@ -68,14 +68,15 @@ export async function resolveForAdmin(
   return { ok: true, spec, definition, lists, template: { id: template.id, key: template.key, name: template.name }, versionId };
 }
 
-/** One picture for the admin page: a JPEG data URL and any layout problems. */
-export async function previewImage(spec: RenderSpec, shape: Shape, longPx: number): Promise<{ image: string; problems: Problem[] }> {
+/** One picture for the admin page: a JPEG data URL, any layout problems, and `geometry` (where every layer and item was
+ *  drawn, and the frame its fractions are measured against) so the editor can outline them. */
+export async function previewImage(spec: RenderSpec, shape: Shape, longPx: number): Promise<{ image: string; problems: Problem[]; geometry: EditorGeometry }> {
   if (!spec.layouts[shape]) throw new Error(`This template has no ${shape} layout.`);
   const long = Math.round(Math.min(1400, Math.max(400, Number.isFinite(longPx) ? longPx : 900)));
   const { width, height } = shapeCanvas(shape, long);
   const images = await loadSpecImages(spec, shape);
   const { canvas, layout } = renderToCanvas(spec, { shape, width, height }, images);
-  return { image: `data:image/jpeg;base64,${encodeCanvas(canvas, 'preview').toString('base64')}`, problems: layout.problems };
+  return { image: `data:image/jpeg;base64,${encodeCanvas(canvas, 'preview').toString('base64')}`, problems: layout.problems, geometry: editorGeometry(layout) };
 }
 
 /** Every option of every choice variable, one at a time, through the fit check; returns only those that fail. */

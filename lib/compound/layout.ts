@@ -19,9 +19,23 @@ export type DrawOp =
   | { op: 'text'; id: string; plate: string; text: string; font: FontKey; sizePx: number; x: number; baseline: number; align: 'center' | 'left' | 'right' }
   | { op: 'line'; id: string; plate: string; x1: number; y1: number; x2: number; y2: number; widthPx: number }
   | { op: 'stroke-rect'; id: string; plate: string; rect: Rect; widthPx: number };
+export type PlaceKind = 'picture' | 'stack' | 'text' | 'rule' | 'cell-picture';
+/** Where a layer or item was drawn (rect) and the frame its fractions (box, nudge, sizes) are measured against */
+export interface Place { kind: PlaceKind; rect: Rect; frame: Rect }
+export interface EditorGeometry { canvas: { width: number; height: number }; trim: Rect; content: Rect; safe: Rect; places: Record<string, Place> }
 export interface LayoutResult {
   canvas: { width: number; height: number }; trim: Rect; content: Rect;
   ops: DrawOp[]; plates: Plate[]; inkBoxes: Record<string, Rect>; problems: Problem[];
+  places: Record<string, Place>; safe: Rect;
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const roundRect = (r: Rect): Rect => ({ x: r1(r.x), y: r1(r.y), w: r1(r.w), h: r1(r.h) });
+/** What the editor needs from a layout, every number rounded to one decimal place. Does not change `r`. */
+export function editorGeometry(r: LayoutResult): EditorGeometry {
+  const places: Record<string, Place> = {};
+  for (const k of Object.keys(r.places)) places[k] = { kind: r.places[k].kind, rect: roundRect(r.places[k].rect), frame: roundRect(r.places[k].frame) };
+  return { canvas: { width: r1(r.canvas.width), height: r1(r.canvas.height) }, trim: roundRect(r.trim), content: roundRect(r.content), safe: roundRect(r.safe), places };
 }
 
 export function shapeCanvas(shape: Shape, longPx: number): { width: number; height: number } {
@@ -114,7 +128,7 @@ export function layoutSpec(spec: RenderSpec, target: RenderTarget, m: TextMeasur
   const canvasRect: Rect = { x: 0, y: 0, w: cw, h: ch };
   const trim: Rect = { x: bleed, y: bleed, w: target.width, h: target.height };
   let content: Rect = trim;
-  const result: LayoutResult = { canvas: { width: cw, height: ch }, trim, content, ops: [], plates: [], inkBoxes: {}, problems };
+  const result: LayoutResult = { canvas: { width: cw, height: ch }, trim, content, ops: [], plates: [], inkBoxes: {}, problems, places: {}, safe: trim };
   const layout: Layout | undefined = spec.layouts?.[target.shape];
   if (!layout) { problems.push({ code: 'bad_definition', message: `The design has no ${target.shape} layout` }); return result; }
 
@@ -200,9 +214,11 @@ export function layoutSpec(spec: RenderSpec, target: RenderTarget, m: TextMeasur
       const src = slotOf(pl.slot);
       if (!src) { problems.push({ code: 'missing_slot', itemId: pl.id, message: `No picture for slot "${pl.slot}"` }); continue; }
       let dest: Rect;
+      let frameUsed: Rect | null = null;
       if (pl.bleed) dest = canvasRect;
       else {
         const F = pl.frame ? frameOf(pl.frame, pl.id) : null;
+        frameUsed = F;
         if (!F || !pl.box) { if (!pl.box) problems.push({ code: 'bad_definition', itemId: pl.id, message: `"${pl.id}" has no box` }); continue; }
         dest = { x: F.x + pl.box.x * F.w, y: F.y + pl.box.y * F.h, w: pl.box.w * F.w, h: pl.box.h * F.h };
       }
@@ -210,6 +226,7 @@ export function layoutSpec(spec: RenderSpec, target: RenderTarget, m: TextMeasur
       const s = dest.w / crop.w;
       slotFrames[pl.slot] = { x: dest.x - crop.x * s, y: dest.y - crop.y * s, w: src.width * s, h: src.height * s };
       picOps.push({ op: 'picture', id: pl.id, slot: pl.slot, dest, crop, effects: resolveEffects(pl.effects), blend: pl.blend ?? 'normal' });
+      result.places[pl.id] = { kind: 'picture', rect: dest, frame: pl.bleed ? canvasRect : frameUsed! };
       if (pl.border) pushBorder(pl.id, dest, pl.border);
       continue;
     }
@@ -221,6 +238,7 @@ export function layoutSpec(spec: RenderSpec, target: RenderTarget, m: TextMeasur
     const F = frameOf(st.frame, st.id);
     if (!F) return;
     const B: Rect = { x: F.x + st.box.x * F.w, y: F.y + st.box.y * F.h, w: st.box.w * F.w, h: st.box.h * F.h };
+    result.places[st.id] = { kind: 'stack', rect: B, frame: F };
 
     const fillText = (t: TextItem): string => {
       const f = fillContent(t.content, spec.values);
@@ -302,15 +320,16 @@ export function layoutSpec(spec: RenderSpec, target: RenderTarget, m: TextMeasur
       const ax = align === 'center' ? colLeft + colW / 2 : align === 'left' ? colLeft : colLeft + colW;
       const plate = plateFor(colourOf(t.colour), t.texture);
       const boxes: Rect[] = [];
+      const dx = (t.nudge?.x ?? 0) * F.w, dy = (t.nudge?.y ?? 0) * F.h;
       f.lines.forEach((line, i) => {
         const mt = f.metrics[i];
         const baseline = top + f.asc0 + i * f.lh;
         if (maxBottom !== undefined && baseline + mt.descent > maxBottom + 1e-6) return;
         const x0 = align === 'center' ? ax - mt.width / 2 : align === 'left' ? ax : ax - mt.width;
-        inkOps.push({ op: 'text', id, plate, text: line, font: t.font, sizePx: f.size, x: ax, baseline, align });
-        boxes.push({ x: x0, y: baseline - mt.ascent, w: mt.width, h: mt.ascent + mt.descent });
+        inkOps.push({ op: 'text', id, plate, text: line, font: t.font, sizePx: f.size, x: ax + dx, baseline: baseline + dy, align });
+        boxes.push({ x: x0 + dx, y: baseline + dy - mt.ascent, w: mt.width, h: mt.ascent + mt.descent });
       });
-      if (boxes.length) { const u = unionRect(boxes); inkBoxes[id] = u; safeChecks.push({ id, rect: u }); }
+      if (boxes.length) { const u = unionRect(boxes); inkBoxes[id] = u; safeChecks.push({ id, rect: u }); result.places[id] = { kind: 'text', rect: u, frame: F }; }
       return boxes;
     };
 
@@ -322,9 +341,11 @@ export function layoutSpec(spec: RenderSpec, target: RenderTarget, m: TextMeasur
         const len = p.item.width * B.w;
         const x1 = B.x + (B.w - len) / 2;
         const plate = plateFor(colourOf(p.item.colour), p.item.texture);
-        inkOps.push({ op: 'line', id: p.item.id, plate, x1, y1: y + p.h / 2, x2: x1 + len, y2: y + p.h / 2, widthPx: p.h });
-        const ink: Rect = { x: x1, y, w: len, h: p.h };
+        const dx = (p.item.nudge?.x ?? 0) * F.w, dy = (p.item.nudge?.y ?? 0) * F.h;
+        inkOps.push({ op: 'line', id: p.item.id, plate, x1: x1 + dx, y1: y + p.h / 2 + dy, x2: x1 + len + dx, y2: y + p.h / 2 + dy, widthPx: p.h });
+        const ink: Rect = { x: x1 + dx, y: y + dy, w: len, h: p.h };
         inkBoxes[p.item.id] = ink; safeChecks.push({ id: p.item.id, rect: ink });
+        result.places[p.item.id] = { kind: 'rule', rect: ink, frame: F };
       } else if (p.kind === 'row') {
         const gapPx = p.item.gap * B.w;
         const totalW = p.cells.reduce((a, c) => a + c.cw, 0) + gapPx * (p.cells.length - 1);
@@ -337,9 +358,11 @@ export function layoutSpec(spec: RenderSpec, target: RenderTarget, m: TextMeasur
             const src = slotOf(pc.slot);
             if (!src) { problems.push({ code: 'missing_slot', itemId: pc.id, message: `No picture for slot "${pc.slot}"` }); continue; }
             const h = picH, w = h * pc.aspect;
-            const dest: Rect = { x: centre - w / 2, y, w, h };
+            const dx = (pc.nudge?.x ?? 0) * F.w, dy = (pc.nudge?.y ?? 0) * F.h;
+            const dest: Rect = { x: centre - w / 2 + dx, y: y + dy, w, h };
             const crop = coverCrop(src.width, src.height, w / h, pc.focus);
             picOps.push({ op: 'picture', id: pc.id, slot: pc.slot, dest, crop, effects: resolveEffects(pc.effects), blend: pc.blend ?? 'normal' });
+            result.places[pc.id] = { kind: 'cell-picture', rect: dest, frame: F };
             if (pc.border) pushBorder(pc.id, dest, pc.border);
           } else if (c.fit && c.text) {
             const t = c.cell, f = c.fit;
@@ -361,6 +384,7 @@ export function layoutSpec(spec: RenderSpec, target: RenderTarget, m: TextMeasur
     x: trim.x + sf.left * trim.w, y: trim.y + sf.top * trim.h,
     w: trim.w * (1 - sf.left - sf.right), h: trim.h * (1 - sf.top - sf.bottom),
   };
+  result.safe = safeRect;
   const reported = new Set<string>();
   for (const sc of safeChecks) {
     const r = sc.rect;
