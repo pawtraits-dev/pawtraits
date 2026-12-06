@@ -5,7 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { cloudinaryService } from '@/lib/cloudinary';
 import { fetchAll } from '@/lib/marketing/audiences';
-import { designTitle, validateChoiceListInput } from './admin-rules';
+import { designTitle, templateChangeProblems, validateChoiceListInput } from './admin-rules';
 import { NO_BACKGROUND_WARNING, validateDefinition } from './definition';
 import { readChoiceList, readDesignCompound } from './read';
 import { COMPOUND_MIGRATION, compoundEnabled, isCompoundMissing, loadChoiceLists } from './server';
@@ -164,6 +164,19 @@ export async function saveTemplate(
     if (input.definition !== undefined) {
       checked = validateDefinition(input.definition, keys);
       if (!checked.ok) errors.push(...checked.errors);
+      else {
+        const cvId = (t as any).current_version_id as string | null;
+        if (cvId) {
+          const [{ data: pv, error: pe }, { count, error: ce }] = await Promise.all([
+            db.from('compound_template_versions').select('definition').eq('id', cvId).maybeSingle(),
+            db.from('image_catalog').select('id', { count: 'exact', head: true }).eq('compound->>templateId', id),
+          ]);
+          check(pe, 'compound template version');
+          check(ce, 'compound designs');
+          const prev = validateDefinition((pv as any)?.definition, keys);
+          if (prev.ok) errors.push(...templateChangeProblems(prev.definition, checked.definition, count ?? 0));
+        }
+      }
     } else if (input.status === 'live') {
       const cvId = (t as any).current_version_id as string | null;
       if (!cvId) errors.push('This template has no layout yet.');
