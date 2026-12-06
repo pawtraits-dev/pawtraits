@@ -10,6 +10,9 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { useToast } from '@/components/ui/use-toast';
+import { canShowInShop } from '@/lib/compound/admin-rules';
 import LayoutEditor from '@/components/admin/compound/editor/LayoutEditor';
 import { useEditHistory } from '@/components/admin/compound/editor/useEditHistory';
 import AdvancedJson from '@/components/admin/compound/AdvancedJson';
@@ -21,10 +24,12 @@ import type { Overrides } from '@/lib/compound/edit';
 import type { ChoiceList, TemplateDefinition } from '@/lib/compound/types';
 
 interface TemplateRow { id: string; name: string; status: string }
+interface Saved { title: string; templateId: string; sources: string; values: string; overrides: string }
 
 export default function DesignPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const { toast } = useToast();
   const isNew = id === 'new';
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   const [lists, setLists] = useState<ChoiceList[]>([]);
@@ -41,6 +46,12 @@ export default function DesignPage() {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
+  const [enabled, setEnabled] = useState(false);
+  const [isPublic, setIsPublic] = useState(false);
+  const [baked, setBaked] = useState(false);
+  const [savedAs, setSavedAs] = useState<Saved | null>(null);
+  const [toggling, setToggling] = useState(false);
+  const [showError, setShowError] = useState<string | null>(null);
   const [check, setCheck] = useState<{ busy: boolean; lines: string[] | null; error?: string[] }>({ busy: false, lines: null });
   const listsRef = useRef<ChoiceList[]>([]);
   const keepValues = useRef<Record<string, string> | null>(null);
@@ -52,6 +63,7 @@ export default function DesignPage() {
       const o = await callApi<any>('/api/admin/compound');
       if (o.unavailable) { setUnavailable(true); return; }
       if (!o.ok) { setLoadError(errorLines(o.data).join(' ')); return; }
+      setEnabled(o.data.enabled === true);
       setTemplates(o.data.templates ?? []); setLists(o.data.choiceLists ?? []); listsRef.current = o.data.choiceLists ?? [];
       if (!isNew) {
         const d = await callApi<any>(`/api/admin/compound/designs/${id}`);
@@ -61,6 +73,9 @@ export default function DesignPage() {
         setTitle(d.data.title ?? ''); setTemplateId(c.templateId ?? ''); setSources(c.slotSources ?? []);
         keepValues.current = c.example ?? {};
         setValues(c.example ?? {});
+        setIsPublic(d.data.isPublic === true);
+        setBaked(!!c.baked && Object.values(c.baked.renders ?? {}).some(Boolean));
+        setSavedAs({ title: (d.data.title ?? '').trim(), templateId: c.templateId ?? '', sources: JSON.stringify(c.slotSources ?? []), values: JSON.stringify(c.example ?? {}), overrides: '' });
         keepOverrides.current = (c.overrides && typeof c.overrides === 'object' ? c.overrides : {}) as Overrides;
       }
       setReady(true);
@@ -95,6 +110,24 @@ export default function DesignPage() {
   const complete = !!definition && !!doc && slotSources.length > 0 && slotSources.every(Boolean);
   const unsaved = !!doc && JSON.stringify(doc.overrides) !== savedOverrides;
 
+  // Anything differing from what was last saved (the saved overrides are tracked by savedOverrides)
+  const edited = !!savedAs && (title.trim() !== savedAs.title || templateId !== savedAs.templateId
+    || JSON.stringify(slotSources) !== savedAs.sources || JSON.stringify(values) !== savedAs.values);
+  const templateStatus = templates.find(t => t.id === templateId)?.status;
+  const verdict = canShowInShop({ shown: true, enabled, templateStatus, baked });
+  const dirty = unsaved || edited;
+  const showReason = isNew ? 'Save first.' : dirty ? 'Save first.' : !isPublic && !verdict.ok ? verdict.message : null;
+
+  const setShown = async (shown: boolean) => {
+    setToggling(true); setShowError(null);
+    const r = await callApi<any>(`/api/admin/compound/designs/${id}/visibility`, jsonInit('PUT', { shown }));
+    setToggling(false);
+    if (r.unavailable) { setUnavailable(true); return; }
+    if (!r.ok) { setShowError(errorLines(r.data).join(' ')); return; }
+    setIsPublic(shown);
+    toast({ title: shown ? 'Shown in the shop.' : 'Hidden from the shop.' });
+  };
+
   const body = () => ({ title: title.trim(), templateId, slotSources, overrides, example: values });
 
   const save = async () => {
@@ -104,7 +137,8 @@ export default function DesignPage() {
     if (r.unavailable) { setUnavailable(true); return; }
     if (!r.ok) { setErrors(errorLines(r.data)); return; }
     if (isNew) { router.push(`/admin/compound/designs/${r.data.id}?saved=1`); return; }
-    setSaved(true); setSavedOverrides(JSON.stringify(overrides));
+    setSaved(true); setSavedOverrides(JSON.stringify(overrides)); setBaked(true);
+    setSavedAs({ title: title.trim(), templateId, sources: JSON.stringify(slotSources), values: JSON.stringify(values), overrides: '' });
   };
   useEffect(() => { if (!isNew && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('saved')) setSaved(true); }, [isNew]);
 
@@ -171,7 +205,17 @@ export default function DesignPage() {
           <section className="space-y-2">
             <Button disabled={saving || !complete || !title.trim()} onClick={save}>{saving ? 'Drawing…' : 'Save and draw catalogue picture'}</Button>
             {unsaved && <p role="status" className="text-xs text-amber-700">Changes not saved yet</p>}
-            {saved && <p role="status" className="text-sm text-green-700">Saved. It is hidden from the shop: show it in Image Catalog when you are happy.</p>}
+            {saved && <p role="status" className="text-sm text-green-700">Saved.{!isPublic && ' Turn on Show in shop when you are happy.'}</p>}
+            {(
+              <div className="space-y-1 pt-1">
+                <label className="flex items-center gap-2 text-sm text-gray-900">
+                  <Switch checked={isPublic} disabled={toggling || isNew || dirty || (!isPublic && !verdict.ok)} onCheckedChange={setShown} aria-label="Show in shop" />
+                  Show in shop
+                </label>
+                {showReason && <p className="text-xs text-gray-500">{showReason}</p>}
+                {showError && <p role="alert" className="text-xs text-red-700">{showError}</p>}
+              </div>
+            )}
             {errors.length > 0 && <ul role="alert" className="list-disc pl-4 text-xs text-red-700">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
           </section>
           {doc && <AdvancedJson value={doc.overrides} requireObject ariaLabel="Adjustments for this design (JSON)" onUse={v => ed.apply({ ...doc, overrides: v as Overrides })} />}

@@ -53,3 +53,14 @@ export function withCompoundTag(tags: string[] | null | undefined): string[] {
 export function designTitle(description: string | null | undefined): string {
   return String(description ?? '').split(/\r?\n/)[0].trim();
 }
+
+export type ShowInShopResult = { ok: true } | { ok: false; message: string };
+
+/** Whether a design may be shown in the shop. Hiding is always allowed. Used by the route and the design page. */
+export function canShowInShop(input: { shown: boolean; enabled: boolean; templateStatus: string | null | undefined; baked: boolean }): ShowInShopResult {
+  if (!input.shown) return { ok: true };
+  if (!input.enabled) return { ok: false, message: 'Turn on “Customers can make compound designs” first.' };
+  if (input.templateStatus !== 'live') return { ok: false, message: 'Set the template to Live first.' };
+  if (!input.baked) return { ok: false, message: 'Save the design first so its pictures are drawn.' };
+  return { ok: true };
+}

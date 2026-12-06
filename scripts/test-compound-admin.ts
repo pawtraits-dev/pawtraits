@@ -1,5 +1,5 @@
 // Run: npx tsx scripts/test-compound-admin.ts   (no network, no database)
-import { designTitle, subjectsForSlots, validateChoiceListInput, withCompoundTag } from '../lib/compound/admin-rules';
+import { canShowInShop, designTitle, subjectsForSlots, validateChoiceListInput, withCompoundTag } from '../lib/compound/admin-rules';
 import { validateDefinition } from '../lib/compound/definition';
 import { STARTER_TEMPLATES } from '../lib/compound/starters';
 import { COMPOUND_TAG } from '../lib/compound/types';
@@ -67,6 +67,20 @@ for (const s of STARTER_TEMPLATES) {
   ok(`starter ${s.key} is valid`, r.ok, r.ok ? '' : r.errors);
   ok(`starter ${s.key} key fits the table check`, /^[a-z0-9][a-z0-9-]{1,39}$/.test(s.key));
 }
+
+// canShowInShop
+const base = { shown: true, enabled: true, templateStatus: 'live', baked: true };
+ok('show: all good', canShowInShop(base).ok);
+const noSwitch = canShowInShop({ ...base, enabled: false });
+ok('show: setting off', !noSwitch.ok && noSwitch.message === 'Turn on “Customers can make compound designs” first.', noSwitch);
+for (const st of ['draft', 'retired', null, undefined]) {
+  const r = canShowInShop({ ...base, templateStatus: st });
+  ok(`show: template ${String(st)}`, !r.ok && r.message === 'Set the template to Live first.', r);
+}
+const noPics = canShowInShop({ ...base, baked: false });
+ok('show: not baked', !noPics.ok && noPics.message === 'Save the design first so its pictures are drawn.', noPics);
+ok('show: setting checked before template', !canShowInShop({ shown: true, enabled: false, templateStatus: 'draft', baked: false }).ok && (canShowInShop({ shown: true, enabled: false, templateStatus: 'draft', baked: false }) as any).message.startsWith('Turn on'));
+ok('hide: always ok', canShowInShop({ shown: false, enabled: false, templateStatus: 'draft', baked: false }).ok);
 
 console.log(`compound-admin: ${pass} passed`);
 if (fail > 0) { console.log(`compound-admin: ${fail} FAILED`); process.exit(1); }
