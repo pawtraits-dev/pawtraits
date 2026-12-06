@@ -1,4 +1,6 @@
 // Run: npx tsx scripts/test-compound.ts   (no network)
+import fs from 'fs';
+import path from 'path';
 import { validateDefinition, validateOverrides } from '../lib/compound/definition';
 import { applyPatch, resolveLayouts } from '../lib/compound/patch';
 import { applyCase, fillContent, formatLongUpperDate, validateValues } from '../lib/compound/values';
@@ -321,6 +323,42 @@ ok('overrides: valid and invalid', (() => {
     const a = run(s3, '3:4'); const b = run(s3, '2:3');
     return a.problems.length === 1 && b.problems.some(p => p.code === 'missing_slot');
   })());
+}
+
+// 17. pinned layout output (made from the engine before `nudge` existed; never regenerate after changing lib/)
+const PIN_FILE = path.join(__dirname, 'fixtures', 'compound-layout-pin.json');
+const pinString = (r: LayoutResult) => JSON.stringify({ canvas: r.canvas, trim: r.trim, content: r.content, ops: r.ops, plates: r.plates, inkBoxes: r.inkBoxes, problems: r.problems });
+function pinCases(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const defs: Array<{ key: string; def: TemplateDefinition }> = [
+    ...STARTER_TEMPLATES.map(t => ({ key: t.key, def: withPaper(t.definition) })),
+    { key: 'newspaper', def: withPaper(NEWSPAPER_FIXTURE) },
+  ];
+  for (const { key, def } of defs) {
+    const raw: Record<string, unknown> = {};
+    for (const v of def.variables) {
+      if (v.kind === 'name') raw[v.key] = v.key === 'name_2' ? 'Biscuit' : 'Daisy';
+      else if (v.kind === 'choice') raw[v.key] = LISTS.find(l => l.key === v.list)!.options[0];
+    }
+    for (const shape of ['2:3', '3:4'] as Shape[]) {
+      if (!def.shapes.includes(shape)) continue;
+      out[`${key}|${shape}|0`] = pinString(run(specFor(def, raw, 1792, 2688), shape));
+      if (key === 'mugshot' && shape === '2:3') out[`${key}|${shape}|30`] = pinString(run(specFor(def, raw, 1792, 2688), shape, 30));
+    }
+  }
+  return out;
+}
+{
+  const cases = pinCases();
+  if (process.env.WRITE_PIN === '1') {
+    fs.mkdirSync(path.dirname(PIN_FILE), { recursive: true });
+    fs.writeFileSync(PIN_FILE, JSON.stringify(cases, null, 1) + '\n');
+    console.log('pin written');
+  } else {
+    const stored = JSON.parse(fs.readFileSync(PIN_FILE, 'utf8')) as Record<string, string>;
+    ok('pinned: same set of cases', Object.keys(stored).sort().join() === Object.keys(cases).sort().join());
+    for (const k of Object.keys(cases)) ok(`pinned ${k}`, stored[k] === cases[k]);
+  }
 }
 
 console.log(`compound engine: ${pass} passed${fail ? `, ${fail} FAILED` : ''}`);
