@@ -1,8 +1,10 @@
 // Run: npx tsx scripts/test-compound.ts   (no network)
+import fs from 'fs';
+import path from 'path';
 import { validateDefinition, validateOverrides } from '../lib/compound/definition';
 import { applyPatch, resolveLayouts } from '../lib/compound/patch';
 import { applyCase, fillContent, formatLongUpperDate, validateValues } from '../lib/compound/values';
-import { layoutSpec, minPxFor, shapeCanvas, type DrawOp, type LayoutResult, type TextMeasurer } from '../lib/compound/layout';
+import { editorGeometry, layoutSpec, minPxFor, shapeCanvas, type DrawOp, type LayoutResult, type TextMeasurer } from '../lib/compound/layout';
 import { buildRenderSpec, customerFitMessage, fitProblems, specHash, stableStringify } from '../lib/compound/spec';
 import { NEWSPAPER_FIXTURE, STARTER_TEMPLATES } from '../lib/compound/starters';
 import type { ChoiceList, DesignCompound, RenderSpec, Shape, SlotPicture, TemplateDefinition } from '../lib/compound/types';
@@ -321,6 +323,131 @@ ok('overrides: valid and invalid', (() => {
     const a = run(s3, '3:4'); const b = run(s3, '2:3');
     return a.problems.length === 1 && b.problems.some(p => p.code === 'missing_slot');
   })());
+}
+
+// 17. pinned layout output (made from the engine before `nudge` existed; never regenerate after changing lib/)
+const PIN_FILE = path.join(__dirname, 'fixtures', 'compound-layout-pin.json');
+const pinString = (r: LayoutResult) => JSON.stringify({ canvas: r.canvas, trim: r.trim, content: r.content, ops: r.ops, plates: r.plates, inkBoxes: r.inkBoxes, problems: r.problems });
+function pinCases(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const defs: Array<{ key: string; def: TemplateDefinition }> = [
+    ...STARTER_TEMPLATES.map(t => ({ key: t.key, def: withPaper(t.definition) })),
+    { key: 'newspaper', def: withPaper(NEWSPAPER_FIXTURE) },
+  ];
+  for (const { key, def } of defs) {
+    const raw: Record<string, unknown> = {};
+    for (const v of def.variables) {
+      if (v.kind === 'name') raw[v.key] = v.key === 'name_2' ? 'Biscuit' : 'Daisy';
+      else if (v.kind === 'choice') raw[v.key] = LISTS.find(l => l.key === v.list)!.options[0];
+    }
+    for (const shape of ['2:3', '3:4'] as Shape[]) {
+      if (!def.shapes.includes(shape)) continue;
+      out[`${key}|${shape}|0`] = pinString(run(specFor(def, raw, 1792, 2688), shape));
+      if (key === 'mugshot' && shape === '2:3') out[`${key}|${shape}|30`] = pinString(run(specFor(def, raw, 1792, 2688), shape, 30));
+    }
+  }
+  return out;
+}
+{
+  const cases = pinCases();
+  if (process.env.WRITE_PIN === '1') {
+    fs.mkdirSync(path.dirname(PIN_FILE), { recursive: true });
+    fs.writeFileSync(PIN_FILE, JSON.stringify(cases, null, 1) + '\n');
+    console.log('pin written');
+  } else {
+    const stored = JSON.parse(fs.readFileSync(PIN_FILE, 'utf8')) as Record<string, string>;
+    ok('pinned: same set of cases', Object.keys(stored).sort().join() === Object.keys(cases).sort().join());
+    for (const k of Object.keys(cases)) ok(`pinned ${k}`, stored[k] === cases[k]);
+  }
+}
+
+// 18. nudge
+{
+  const setNudge = (spec: RenderSpec, id: string, n: { x: number; y: number }, shape: Shape = '2:3') => {
+    const visit = (o: any) => { if (o.id === id) o.nudge = n; (o.items ?? []).forEach(visit); (o.cells ?? []).forEach(visit); };
+    spec.layouts[shape]!.layers.forEach(visit);
+    return spec;
+  };
+  const d = withPaper(starter('wanted'));
+  const mk = () => specFor(d, { name_1: 'Daisy', charge: 'SNACK THIEF', reward: 'ONE BISCUIT' }, 960, 1200);
+  const base = run(mk(), '2:3');
+  const deep = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+  const zero = mk();
+  for (const id of ['wanted', 'name', 'charge', 'reward', 'footer']) setNudge(zero, id, { x: 0, y: 0 });
+  const rz = run(zero, '2:3');
+  ok('nudge 0,0 changes nothing', deep(rz.ops, base.ops) && deep(rz.inkBoxes, base.inkBoxes) && deep(rz.problems, base.problems));
+
+  const rn = run(setNudge(mk(), 'reward', { x: 0.1, y: -0.05 }), '2:3');
+  const rb = texts(base, 'reward'), rt = texts(rn, 'reward');
+  ok('reward nudge moves each op', rt.length > 0 && rt.length === rb.length && rt.every((o, i) => near(o.x - rb[i].x, 0.1 * base.content.w, 0.01) && near(o.baseline - rb[i].baseline, -0.05 * base.content.h, 0.01)));
+  ok('reward nudge leaves every other op alone', deep(rn.ops.filter(o => !(o.op === 'text' && o.id === 'reward')), base.ops.filter(o => !(o.op === 'text' && o.id === 'reward'))));
+  ok('places.reward.rect equals inkBoxes.reward', deep(rn.places.reward.rect, rn.inkBoxes.reward) && rn.places.reward.kind === 'text');
+
+  const rr = run(setNudge(mk(), 'rule', { x: 0.05, y: 0.02 }), '2:3');
+  const l0: any = base.ops.find(o => o.op === 'line' && o.id === 'rule'), l1: any = rr.ops.find(o => o.op === 'line' && o.id === 'rule');
+  const dxr = 0.05 * base.content.w, dyr = 0.02 * base.content.h;
+  ok('rule nudge moves x1 x2 y1 y2', near(l1.x1 - l0.x1, dxr, 0.01) && near(l1.x2 - l0.x2, dxr, 0.01) && near(l1.y1 - l0.y1, dyr, 0.01) && near(l1.y2 - l0.y2, dyr, 0.01));
+  ok('rule nudge moves only the rule', deep(rr.ops.filter(o => !(o.op === 'line' && o.id === 'rule')), base.ops.filter(o => !(o.op === 'line' && o.id === 'rule'))) && rr.places.rule.kind === 'rule' && deep(rr.places.rule.rect, rr.inkBoxes.rule));
+
+  const rp = run(setNudge(mk(), 'photo1', { x: 0.03, y: 0.04 }), '2:3');
+  const p0 = pictures(base)[0], p1 = pictures(rp)[0];
+  const b0: any = base.ops.find(o => o.op === 'stroke-rect' && o.id === 'photo1_border'), b1: any = rp.ops.find(o => o.op === 'stroke-rect' && o.id === 'photo1_border');
+  const dxp = 0.03 * base.content.w, dyp = 0.04 * base.content.h;
+  ok('picture cell nudge moves dest and border by the same amount', near(p1.dest.x - p0.dest.x, dxp, 0.01) && near(p1.dest.y - p0.dest.y, dyp, 0.01) && near(b1.rect.x - b0.rect.x, dxp, 0.01) && near(b1.rect.y - b0.rect.y, dyp, 0.01));
+  ok('picture cell nudge keeps size and crop', deep(p1.crop, p0.crop) && p1.dest.w === p0.dest.w && p1.dest.h === p0.dest.h && rp.places.photo1.kind === 'cell-picture' && deep(rp.places.photo1.rect, p1.dest));
+
+  const rf = run(setNudge(mk(), 'footer', { x: 0, y: 0.2 }), '2:3');
+  ok('footer pushed below the safe area is reported', !base.problems.some(x => x.code === 'outside_safe_area') && rf.problems.some(x => x.code === 'outside_safe_area' && x.itemId === 'footer'), rf.problems);
+
+  const ns = () => specFor(NEWSPAPER_FIXTURE, { name_1: 'Sir Wigglesworth', headline: '{name} DENIES ALL KNOWLEDGE OF MISSING SAUSAGES' }, 960, 1200);
+  const n0 = run(ns(), '2:3'), n1 = run(setNudge(ns(), 'column', { x: 0, y: 0.02 }), '2:3');
+  ok('clipped text cell keeps the same lines when nudged', texts(n0, 'column').length >= 3 && texts(n1, 'column').length === texts(n0, 'column').length && texts(n1, 'column').every((o, i) => o.text === texts(n0, 'column')[i].text));
+
+  const mspec = specFor(starter('mugshot'), { name_1: 'Daisy', charge: 'SNACK THIEF' }, 687, 1024);
+  const rm = layoutSpec(mspec, { shape: '2:3', width: 683, height: 1024 }, fake);
+  const ph = pictures(rm)[0], sc = ph.dest.w / ph.crop.w;
+  const sf = { x: ph.dest.x - ph.crop.x * sc, y: ph.dest.y - ph.crop.y * sc, w: 687 * sc, h: 1024 * sc };
+  ok('places: photo is a picture covering the canvas', rm.places.photo.kind === 'picture' && deep(rm.places.photo.rect, { x: 0, y: 0, w: 683, h: 1024 }));
+  ok('places: board is a stack in the slot frame', rm.places.board.kind === 'stack' && ['x', 'y', 'w', 'h'].every(k => near((rm.places.board.frame as any)[k], (sf as any)[k], 1e-6)), rm.places.board);
+  ok('places: name is text with the board frame', rm.places.name.kind === 'text' && deep(rm.places.name.frame, rm.places.board.frame));
+  const sfl = mspec.layouts['2:3']!.safe;
+  ok('safe matches layout.safe on trim', near(rm.safe.x, rm.trim.x + sfl.left * rm.trim.w, 1e-6) && near(rm.safe.y, rm.trim.y + sfl.top * rm.trim.h, 1e-6) && near(rm.safe.w, rm.trim.w * (1 - sfl.left - sfl.right), 1e-6) && near(rm.safe.h, rm.trim.h * (1 - sfl.top - sfl.bottom), 1e-6));
+
+  const g = editorGeometry(rm);
+  const before = JSON.stringify(rm.places);
+  const dec = (n: number) => Math.abs(n * 10 - Math.round(n * 10)) < 1e-9;
+  const allNums = (o: any): number[] => typeof o === 'number' ? [o] : o && typeof o === 'object' ? Object.values(o).flatMap(allNums) : [];
+  ok('editorGeometry keys', Object.keys(g).sort().join() === 'canvas,content,places,safe,trim');
+  ok('editorGeometry rounds to one decimal and does not mutate', allNums(g).every(dec) && JSON.stringify(rm.places) === before && Object.keys(g.places).sort().join() === Object.keys(rm.places).sort().join());
+}
+
+// 19. nudge in definitions and patches
+{
+  const withN = (n: unknown) => { const d = starter('wanted'); (d.layouts['2:3'].layers[0] as any).items[0].nudge = n; return errs(validateDefinition(d, ['charges', 'rewards'])); };
+  ok('nudge valid', withN({ x: 0.2, y: -0.1 }).length === 0, withN({ x: 0.2, y: -0.1 }));
+  for (const [nm, v] of [['x out of range', { x: 2, y: 0 }], ['y missing', { x: 0.1 }], ['a string', 'up']] as Array<[string, unknown]>) {
+    ok(`nudge invalid: ${nm}`, withN(v).some(e => e.includes('.nudge')), withN(v));
+  }
+  const rule = starter('wanted'); (rule.layouts['2:3'].layers[0] as any).items.find((i: any) => i.type === 'rule').nudge = { x: 5, y: 0 };
+  ok('rule nudge validated', errs(validateDefinition(rule, ['charges', 'rewards'])).some(e => e.includes('.nudge')));
+  const cell = starter('wanted'); (cell.layouts['2:3'].layers[0] as any).items[1].cells[0].nudge = { x: 0, y: -3 };
+  ok('picture cell nudge validated', errs(validateDefinition(cell, ['charges', 'rewards'])).some(e => e.includes('.nudge')));
+  const d = starter('wanted'); (d.layouts['2:3'].layers[0] as any).items[0].nudge = { x: 0.1, y: 0.2 };
+  const pl: any = applyPatch(d.layouts['2:3'], { items: { wanted: { nudge: { y: 0.3 } } } });
+  ok('applyPatch merges nudge', JSON.stringify(pl.layers[0].items[0].nudge) === JSON.stringify({ x: 0.1, y: 0.3 }), pl.layers[0].items[0].nudge);
+  ok('validateOverrides accepts a nudge', validateOverrides(starter('mugshot'), { '3:4': { items: { name: { nudge: { x: 0, y: 0.01 } } } } }).length === 0);
+}
+
+// 20. a moved picture with no border is still checked against the safe area (review fix)
+{
+  const d: any = JSON.parse(JSON.stringify(NEWSPAPER_FIXTURE));
+  const findCell = (o: any): any => { if (!o || typeof o !== 'object') return null; if (o.type === 'picture' && o.id === 'photo1') return o; for (const v of Object.values(o)) { const f = findCell(v); if (f) return f; } return null; };
+  const cell = findCell(d.layouts['2:3']);
+  ok('newspaper photo1 found and has no border', !!cell && !cell.border);
+  cell.nudge = { x: 0.9, y: 0 };
+  const r = run(specFor(d, { name_1: 'Daisy', headline: '{name} DENIES ALL KNOWLEDGE OF MISSING SAUSAGES' }, 960, 1200), '2:3');
+  ok('nudged picture off the page is reported', r.problems.some((p: any) => p.itemId === 'photo1'), r.problems);
 }
 
 console.log(`compound engine: ${pass} passed${fail ? `, ${fail} FAILED` : ''}`);
