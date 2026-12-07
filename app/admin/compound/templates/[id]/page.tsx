@@ -18,7 +18,7 @@ import SlotPictures from '@/components/admin/compound/SlotPictures';
 import BackgroundChooser from '@/components/admin/compound/BackgroundChooser';
 import { definitionWithBackground, definitionWithContentBox, exampleValues } from '@/components/admin/compound/json-edit';
 import { MIGRATION_MESSAGE, callApi, errorLines, jsonInit } from '@/components/admin/compound/shared';
-import type { ChoiceList, TemplateDefinition } from '@/lib/compound/types';
+import { masterShapeOf, type ChoiceList, type TemplateDefinition } from '@/lib/compound/types';
 
 interface Loaded {
   template: { id: string; key: string; name: string; status: string; currentVersionId: string | null };
@@ -76,7 +76,7 @@ export default function TemplatePage() {
   const def = doc?.definition ?? null;
   const slots = def && Array.isArray(def.slots) ? def.slots : [];
   const slotSources = slots.map((_, i) => sources[i] ?? '');
-  const bgNow = (def as any)?.layouts?.['2:3']?.background;
+  const bgNow = (def as any)?.layouts?.[Array.isArray((def as any)?.shapes) ? masterShapeOf((def as any).shapes) : '2:3']?.background;
   const bgPublicId: string | null = bgNow && bgNow.kind === 'image' && typeof bgNow.publicId === 'string' && bgNow.publicId ? bgNow.publicId : null;
   const ready = slotSources.length > 0 && slotSources.every(s => s.trim() !== '');
   const unsaved = !!def && JSON.stringify(def) !== savedJson;

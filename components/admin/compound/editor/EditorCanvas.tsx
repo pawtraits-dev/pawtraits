@@ -10,9 +10,11 @@ import { pointerToCanvas } from './ui-logic';
 interface Props {
   image: string | null; geometry: EditorGeometry | null; selectedId: string | null; problemIds: string[]; showPaper: boolean; busy: boolean;
   onSelect(id: string | null): void; onKeyDown(e: React.KeyboardEvent<HTMLDivElement>): void; focusKey: number;
+  /** width ÷ height of the picture being edited (default 2/3) */
+  aspect?: number;
 }
 
-export default function EditorCanvas({ image, geometry, selectedId, problemIds, showPaper, busy, onSelect, onKeyDown, focusKey }: Props) {
+export default function EditorCanvas({ image, geometry, selectedId, problemIds, showPaper, busy, onSelect, onKeyDown, focusKey, aspect = 2 / 3 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   useEffect(() => { if (focusKey > 0) wrap.current?.focus({ preventScroll: true }); }, [focusKey]);
 
@@ -43,7 +45,7 @@ export default function EditorCanvas({ image, geometry, selectedId, problemIds, 
         // eslint-disable-next-line @next/next/no-img-element
         <img src={image} alt="Preview" draggable={false} className="block max-h-[75vh] w-auto max-w-full select-none rounded border border-gray-200" />
       ) : (
-        <div className="flex aspect-[2/3] h-[60vh] max-h-[75vh] items-center justify-center rounded bg-gray-100 text-sm text-gray-500">Drawing…</div>
+        <div style={{ aspectRatio: String(aspect) }} className={`flex ${aspect > 1 ? 'w-full max-w-3xl' : 'h-[60vh]'} max-h-[75vh] items-center justify-center rounded bg-gray-100 text-sm text-gray-500`}>Drawing…</div>
       )}
       {busy && <Loader2 role="status" aria-label="Drawing" className="absolute right-2 top-2 h-5 w-5 animate-spin text-purple-700" />}
       {geometry && image && (

@@ -2,8 +2,8 @@
  *  design's own overrides, step sizes and clamping). No UI, no server code. Client-safe. */
 import { validateDefinition, validateOverrides } from './definition';
 import type { PlaceKind } from './layout';
-import { resolveLayouts } from './patch';
-import type { DesignCompound, Layout, LayoutPatch, Shape, StackLayer, TemplateDefinition } from './types';
+import { masterLayout, resolveLayouts } from './patch';
+import { derivedShapeOf, masterShapeOf, type DesignCompound, type Layout, type LayoutPatch, type Shape, type StackLayer, type TemplateDefinition } from './types';
 
 export type Overrides = NonNullable<DesignCompound['overrides']>;
 /** template mode: overrides = {} */
@@ -174,10 +174,11 @@ export function applyChanges(doc: EditDoc, shape: Shape, scope: Scope, changes: 
   const before = resolved(doc);
   const touched: Array<{ shape: Shape; id: string; path: Path }> = [];
 
-  const patch34 = (create: boolean): LayoutPatch | null => {
-    if (!create) return (def.layouts['3:4'] as LayoutPatch | undefined) ?? null;
-    if (!def.layouts['3:4']) def.layouts['3:4'] = {};
-    const p = def.layouts['3:4'] as LayoutPatch;
+  const m = masterShapeOf(def.shapes), d = derivedShapeOf(def.shapes);
+  const patchDerived = (create: boolean): LayoutPatch | null => {
+    if (!create) return (def.layouts[d] as LayoutPatch | undefined) ?? null;
+    if (!def.layouts[d]) def.layouts[d] = {};
+    const p = def.layouts[d] as LayoutPatch;
     if (!isObj(p.items)) p.items = {};
     return p;
   };
@@ -202,30 +203,30 @@ export function applyChanges(doc: EditDoc, shape: Shape, scope: Scope, changes: 
         if (!isObj(items[ch.id])) items[ch.id] = {};
         setAt(items[ch.id], ch.path, next);
         touched.push({ shape: s, id: ch.id, path: ch.path });
-      } else if (s === '2:3') {
-        const target = findItem(def.layouts['2:3'], ch.id);
+      } else if (s === m) {
+        const target = findItem(masterLayout(def), ch.id);
         if (!target) continue;
         setAt(target, ch.path, next);
-        if (def.shapes.includes('3:4') && !affected.includes('3:4')) {
-          const p = patch34(false);
+        if (def.shapes.includes(d) && !affected.includes(d)) {
+          const p = patchDerived(false);
           const pi = p && isObj(p.items) ? (p.items as Record<string, Obj>)[ch.id] : undefined;
           if (getAt(pi, ch.path) === undefined) {
-            const oldVal = getOrDefault(before['3:4'] ? findItem(before['3:4'], ch.id) : null, ch.path);
+            const oldVal = getOrDefault(before[d] ? findItem(before[d]!, ch.id) : null, ch.path);
             if (oldVal !== undefined) {
-              const q = patch34(true)!;
+              const q = patchDerived(true)!;
               const items = q.items as Record<string, Obj>;
               if (!isObj(items[ch.id])) items[ch.id] = {};
               setAt(items[ch.id], ch.path, oldVal);
-              touched.push({ shape: '3:4', id: ch.id, path: ch.path });
+              touched.push({ shape: d, id: ch.id, path: ch.path });
             }
           }
         }
       } else {
-        const q = patch34(true)!;
+        const q = patchDerived(true)!;
         const items = q.items as Record<string, Obj>;
         if (!isObj(items[ch.id])) items[ch.id] = {};
         setAt(items[ch.id], ch.path, next);
-        touched.push({ shape: '3:4', id: ch.id, path: ch.path });
+        touched.push({ shape: d, id: ch.id, path: ch.path });
       }
     }
   }
@@ -249,15 +250,15 @@ export function applyChanges(doc: EditDoc, shape: Shape, scope: Scope, changes: 
       if (Object.keys(ov).length === 0) delete out.overrides[s];
     }
   } else {
-    const p = def.layouts['3:4'] as LayoutPatch | undefined;
+    const p = def.layouts[d] as LayoutPatch | undefined;
     if (p && isObj(p.items)) {
       const items = p.items as Record<string, Obj>;
       for (const t of touched) {
-        if (t.shape !== '3:4' || !items[t.id]) continue;
-        const master = findItem(def.layouts['2:3'], t.id);
+        if (t.shape !== d || !items[t.id]) continue;
+        const master = findItem(masterLayout(def), t.id);
         if (deepEqual(getAt(items[t.id], t.path), getOrDefault(master, t.path))) deleteAt(items[t.id], t.path);
       }
-      tidyIds(items, Array.from(new Set(touched.filter(t => t.shape === '3:4').map(t => t.id))));
+      tidyIds(items, Array.from(new Set(touched.filter(t => t.shape === d).map(t => t.id))));
     }
   }
   return out;
@@ -365,8 +366,9 @@ function affectedShapes(doc: EditDoc, shape: Shape, scope: Scope): Shape[] {
 export function resetItem(doc: EditDoc, id: string, shape: Shape, scope: Scope): EditDoc {
   const out: EditDoc = copy(doc);
   if (out.mode === 'template') {
-    if (shape === '3:4') {
-      const p = out.definition.layouts['3:4'];
+    const d = derivedShapeOf(out.definition.shapes);
+    if (shape === d) {
+      const p = out.definition.layouts[d];
       if (p && isObj(p.items)) delete (p.items as Obj)[id];
     }
     return out;
@@ -388,7 +390,7 @@ export function resetItem(doc: EditDoc, id: string, shape: Shape, scope: Scope):
 export function hasOwnChanges(doc: EditDoc, id: string, shape: Shape): boolean {
   const has = (p: LayoutPatch | undefined) => !!p && isObj(p.items) && Object.prototype.hasOwnProperty.call(p.items, id);
   if (doc.mode === 'design') return has(doc.overrides[shape]) || has(doc.overrides.all);
-  return shape === '3:4' && has(doc.definition.layouts['3:4'] as LayoutPatch | undefined);
+  return shape === derivedShapeOf(doc.definition.shapes) && has(doc.definition.layouts[derivedShapeOf(doc.definition.shapes)] as LayoutPatch | undefined);
 }
 
 /** Error messages (empty = fine) */

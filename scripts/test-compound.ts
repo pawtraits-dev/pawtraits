@@ -6,6 +6,9 @@ import { applyPatch, resolveLayouts } from '../lib/compound/patch';
 import { applyCase, fillContent, formatLongUpperDate, validateValues, cleanCompoundName } from '../lib/compound/values';
 import { editorGeometry, layoutSpec, minPxFor, shapeCanvas, type DrawOp, type LayoutResult, type TextMeasurer } from '../lib/compound/layout';
 import { buildRenderSpec, customerFitMessage, fitProblems, specHash, stableStringify } from '../lib/compound/spec';
+import { nodeMeasurer } from '../lib/compound/render-server';
+import { customerVariables } from '../lib/compound/values';
+import { photoLabels, totalPets } from '../lib/compound/pets';
 import { NEWSPAPER_FIXTURE, STARTER_TEMPLATES } from '../lib/compound/starters';
 import type { ChoiceList, DesignCompound, RenderSpec, Shape, SlotPicture, TemplateDefinition } from '../lib/compound/types';
 
@@ -26,7 +29,7 @@ const LISTS: ChoiceList[] = [
 const starter = (key: string): TemplateDefinition => clone(STARTER_TEMPLATES.find(t => t.key === key)!.definition);
 const withPaper = (def: TemplateDefinition): TemplateDefinition => {
   const d = clone(def);
-  const bg = d.layouts['2:3'].background;
+  const bg = d.layouts['2:3']!.background;
   if (bg && bg.kind === 'image') bg.publicId = 'test/paper';
   return d;
 };
@@ -85,7 +88,7 @@ ok('overrides: valid and invalid', (() => {
 // 2. patches
 {
   const d = withPaper(starter('wanted'));
-  const base = d.layouts['2:3'];
+  const base = d.layouts['2:3']!;
   const p = applyPatch(base, { items: { poster: { box: { y: 0.1 }, id: 'zzz', type: 'picture' } } });
   const st: any = p.layers[0];
   ok('patch merges box key by key', st.box.y === 0.1 && st.box.x === 0 && st.box.w === 1 && st.box.h === 0.88);
@@ -93,7 +96,7 @@ ok('overrides: valid and invalid', (() => {
   ok('patch does not alter the original', (base.layers[0] as any).box.y === 0.06);
   ok('background null', applyPatch(base, { background: null }).background === null);
   ok('background merges', (applyPatch(base, { background: { fit: 'cover' } }).background as any).fit === 'cover' && (applyPatch(base, { background: { fit: 'cover' } }).background as any).publicId === 'test/paper');
-  ok('background object used when layout has none', (applyPatch(starter('mugshot').layouts['2:3'], { background: { kind: 'colour', colour: '#000000' } }).background as any)?.kind === 'colour');
+  ok('background object used when layout has none', (applyPatch(starter('mugshot').layouts['2:3']!, { background: { kind: 'colour', colour: '#000000' } }).background as any)?.kind === 'colour');
   const cell: any = (applyPatch(base, { items: { photo1: { width: 0.4, focus: { y: 0.1 } } } }).layers[0] as any).items[1].cells[0];
   ok('row cell patched by id', cell.width === 0.4 && cell.focus.y === 0.1 && cell.focus.x === 0.5);
   ok('safe merged', applyPatch(base, { safe: { top: 0.1 } }).safe.top === 0.1 && applyPatch(base, { safe: { top: 0.1 } }).safe.left === 0.03);
@@ -331,7 +334,8 @@ const pinString = (r: LayoutResult) => JSON.stringify({ canvas: r.canvas, trim: 
 function pinCases(): Record<string, string> {
   const out: Record<string, string> = {};
   const defs: Array<{ key: string; def: TemplateDefinition }> = [
-    ...STARTER_TEMPLATES.map(t => ({ key: t.key, def: withPaper(t.definition) })),
+    // the pin was made before landscape templates; new starters are tested elsewhere
+    ...STARTER_TEMPLATES.filter(t => ['mugshot', 'wanted', 'wanted-pair'].includes(t.key)).map(t => ({ key: t.key, def: withPaper(t.definition) })),
     { key: 'newspaper', def: withPaper(NEWSPAPER_FIXTURE) },
   ];
   for (const { key, def } of defs) {
@@ -424,17 +428,17 @@ function pinCases(): Record<string, string> {
 
 // 19. nudge in definitions and patches
 {
-  const withN = (n: unknown) => { const d = starter('wanted'); (d.layouts['2:3'].layers[0] as any).items[0].nudge = n; return errs(validateDefinition(d, ['charges', 'rewards'])); };
+  const withN = (n: unknown) => { const d = starter('wanted'); (d.layouts['2:3']!.layers[0] as any).items[0].nudge = n; return errs(validateDefinition(d, ['charges', 'rewards'])); };
   ok('nudge valid', withN({ x: 0.2, y: -0.1 }).length === 0, withN({ x: 0.2, y: -0.1 }));
   for (const [nm, v] of [['x out of range', { x: 2, y: 0 }], ['y missing', { x: 0.1 }], ['a string', 'up']] as Array<[string, unknown]>) {
     ok(`nudge invalid: ${nm}`, withN(v).some(e => e.includes('.nudge')), withN(v));
   }
-  const rule = starter('wanted'); (rule.layouts['2:3'].layers[0] as any).items.find((i: any) => i.type === 'rule').nudge = { x: 5, y: 0 };
+  const rule = starter('wanted'); (rule.layouts['2:3']!.layers[0] as any).items.find((i: any) => i.type === 'rule').nudge = { x: 5, y: 0 };
   ok('rule nudge validated', errs(validateDefinition(rule, ['charges', 'rewards'])).some(e => e.includes('.nudge')));
-  const cell = starter('wanted'); (cell.layouts['2:3'].layers[0] as any).items[1].cells[0].nudge = { x: 0, y: -3 };
+  const cell = starter('wanted'); (cell.layouts['2:3']!.layers[0] as any).items[1].cells[0].nudge = { x: 0, y: -3 };
   ok('picture cell nudge validated', errs(validateDefinition(cell, ['charges', 'rewards'])).some(e => e.includes('.nudge')));
-  const d = starter('wanted'); (d.layouts['2:3'].layers[0] as any).items[0].nudge = { x: 0.1, y: 0.2 };
-  const pl: any = applyPatch(d.layouts['2:3'], { items: { wanted: { nudge: { y: 0.3 } } } });
+  const d = starter('wanted'); (d.layouts['2:3']!.layers[0] as any).items[0].nudge = { x: 0.1, y: 0.2 };
+  const pl: any = applyPatch(d.layouts['2:3']!, { items: { wanted: { nudge: { y: 0.3 } } } });
   ok('applyPatch merges nudge', JSON.stringify(pl.layers[0].items[0].nudge) === JSON.stringify({ x: 0.1, y: 0.3 }), pl.layers[0].items[0].nudge);
   ok('validateOverrides accepts a nudge', validateOverrides(starter('mugshot'), { '3:4': { items: { name: { nudge: { x: 0, y: 0.01 } } } } }).length === 0);
 }
@@ -459,6 +463,33 @@ function pinCases(): Record<string, string> {
   ok('rude word across a comma refused', cleanCompoundName('SH, IT') === null);
   const vr = validateValues(starter('mugshot'), [{ key: 'charges', label: 'Charges', options: ['SNACK THIEF'], maxLength: 14 } as any], { name_1: 'RUSSELL, JACK' });
   ok('validateValues accepts a comma name', vr.ok && (vr as any).values.name_1 === 'RUSSELL, JACK', vr);
+}
+
+// 22. mugshot pair (landscape, one slot, two pets)
+{
+  const MUGSHOT_PAIR = starter('mugshot-pair');
+  const r = validateDefinition(MUGSHOT_PAIR, ['charges']);
+  ok('pair: valid with no errors', r.ok, errs(r));
+  ok('pair: resolved layouts are exactly 3:2 and 4:3', JSON.stringify(Object.keys(resolveLayouts(MUGSHOT_PAIR)).sort()) === JSON.stringify(['3:2', '4:3']), Object.keys(resolveLayouts(MUGSHOT_PAIR)));
+  const cv = customerVariables(MUGSHOT_PAIR, LISTS);
+  const by = (k: string) => cv.find(v => v.key === k);
+  ok('pair: name_1 is pet 1 (slotIndex 0), name_2 pet 2 (slotIndex 1)', by('name_1')?.slotIndex === 0 && by('name_2')?.slotIndex === 1, cv);
+  ok('pair: name labels', by('name_1')?.label === 'Left pet’s name' && by('name_2')?.label === 'Right pet’s name');
+  ok('pair: two charge choices from the charges list', ['charge_1', 'charge_2'].every(k => by(k)?.kind === 'choice' && JSON.stringify(by(k)?.options) === JSON.stringify(LISTS[0].options)) && by('charge_1')?.label === 'Left pet’s charge' && by('charge_2')?.label === 'Right pet’s charge', cv);
+  ok('pair: totalPets 2, photoLabels', totalPets(MUGSHOT_PAIR) === 2 && JSON.stringify(photoLabels(MUGSHOT_PAIR)) === JSON.stringify(['Left pet', 'Right pet']));
+  const raw = { name_1: 'SIR WIGGLESWORTH', name_2: 'SIR WIGGLESWORTH', charge_1: 'SNACK THIEF', charge_2: 'SOFA HOG' };
+  const spec = specFor(MUGSHOT_PAIR, raw, 2688, 1792);
+  for (const [shape, h] of [['3:2', 1792], ['4:3', 2016]] as Array<[Shape, number]>) {
+    const lr = layoutSpec(spec, { shape, width: 2688, height: h }, fake);
+    ok(`pair: no problems at ${shape} (fake measurer)`, lr.problems.length === 0, lr.problems);
+  }
+  // real fonts: every charge and the longest name on both boards, both shapes
+  for (const charge of ['SNACK THIEF', 'SOFA HOG', 'SOCK BANDIT', 'TREAT SMUGGLER']) {
+    // built directly: the test lists do not hold TREAT SMUGGLER (14 characters, the real list's maximum)
+    const sp = buildRenderSpec({ template: { id: 't', key: 'k' }, versionId: 'v', definition: clone(MUGSHOT_PAIR), designId: 'd',
+      values: { name_1: 'SIR WIGGLESWORTH', name_2: 'SIR WIGGLESWORTH', charge_1: charge, charge_2: charge }, slots: pics(MUGSHOT_PAIR, 2688, 1792) });
+    ok(`pair: fitProblems empty with real fonts (${charge})`, fitProblems(sp, nodeMeasurer).length === 0, fitProblems(sp, nodeMeasurer));
+  }
 }
 
 console.log(`compound engine: ${pass} passed${fail ? `, ${fail} FAILED` : ''}`);

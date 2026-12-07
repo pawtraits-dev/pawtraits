@@ -44,6 +44,7 @@ import DesignQuizLink from '@/components/quiz/DesignQuizLink';
 import { collectionHref } from '@/lib/collections/href';
 import { CUSTOM_PICTURES_USE_DESIGN_CROP } from '@/lib/print/print-crop';
 import type { CustomerVariable } from '@/lib/compound/values';
+import type { Shape } from '@/lib/compound/types';
 import CompoundOptions from '@/components/customise/CompoundOptions';
 import { initialValues, prefillName, sameValues, valuesReady } from '@/components/customise/compound-form';
 
@@ -79,7 +80,7 @@ interface CatalogImage {
   /** One per pet in the picture, left to right: photo N replaces slot N (multi-pet plan phase 2) */
   slots?: { label: string; breedName: string | null; animalType: 'dog' | 'cat' | null; pose: string | null }[];
   /** Compound design (Mugshot, Wanted poster): null for every other design */
-  compound?: null | { available: false } | { available: true; slotCount: number; slotLabels: string[]; variables: CustomerVariable[]; thumbs: Partial<Record<'2:3' | '3:4', string>> };
+  compound?: null | { available: false } | { available: true; slotCount: number; slotLabels: string[]; variables: CustomerVariable[]; thumbs: Partial<Record<Shape, string>> };
 }
 
 interface CustomImage {
@@ -90,7 +91,7 @@ interface CustomImage {
   frame?: { thumbs: Partial<Record<'2:3' | '3:4', string>> } | null;
   frameChoice?: FrameChoiceInfo | null;   // with or without the frame, and which they have now
   /** A finished compound picture: its words, whether they can still change, and the buy-sheet thumbnails */
-  compound?: { values: Record<string, string>; canChange: boolean; thumbs: Partial<Record<'2:3' | '3:4', string>> } | null;
+  compound?: { values: Record<string, string>; canChange: boolean; thumbs: Partial<Record<Shape, string>> } | null;
   share_token: string | null;
   /** A paid order has this portrait */
   purchased?: boolean;

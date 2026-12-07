@@ -19,13 +19,15 @@ function parseOrThrow(text: string): Obj {
   return r as Obj;
 }
 
+/** The master layout: 3:2 when the definition lists a landscape shape, else 2:3 (created empty when missing) */
 function master(def: Obj): Obj {
   if (!def.layouts || typeof def.layouts !== 'object') def.layouts = {};
-  if (!def.layouts['2:3'] || typeof def.layouts['2:3'] !== 'object') def.layouts['2:3'] = {};
-  return def.layouts['2:3'];
+  const key = Array.isArray(def.shapes) && (def.shapes.includes('3:2') || def.shapes.includes('4:3')) ? '3:2' : '2:3';
+  if (!def.layouts[key] || typeof def.layouts[key] !== 'object') def.layouts[key] = {};
+  return def.layouts[key];
 }
 
-/** Sets the 2:3 background to a picture, keeping fit, contentBox and adjust. Throws on invalid JSON. */
+/** Sets the master (2:3, or 3:2 for landscape) background to a picture, keeping fit, contentBox and adjust. Throws on invalid JSON. */
 export function withBackground(definitionText: string, bg: { publicId: string; width: number; height: number }): string {
   const def = parseOrThrow(definitionText);
   const layout = master(def);
@@ -34,7 +36,7 @@ export function withBackground(definitionText: string, bg: { publicId: string; w
   return JSON.stringify(def, null, 2);
 }
 
-/** Sets the paper box on the 2:3 background (fractions rounded to 3 decimals). Throws on invalid JSON. */
+/** Sets the paper box on the master (2:3, or 3:2 for landscape) background (fractions rounded to 3 decimals). Throws on invalid JSON. */
 export function withContentBox(definitionText: string, box: { x: number; y: number; w: number; h: number }): string {
   const def = parseOrThrow(definitionText);
   const layout = master(def);

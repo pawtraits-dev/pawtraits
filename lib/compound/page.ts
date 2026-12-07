@@ -5,6 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { cloudinaryService } from '@/lib/cloudinary';
 import { loadCompoundForGeneration } from './customer';
+import { photoLabels, totalPets } from './pets';
 import { customerVariables, type CustomerVariable } from './values';
 import type { Shape } from './types';
 
@@ -26,8 +27,9 @@ export async function compoundPageInfo(db: SupabaseClient, catalogImageId: strin
     }
     return {
       available: true,
-      slotCount: c.definition.slots.length,
-      slotLabels: c.definition.slots.map(s => s.label),
+      // One per photo (a slot that holds several pets counts each pet)
+      slotCount: totalPets(c.definition),
+      slotLabels: photoLabels(c.definition),
       variables: customerVariables(c.definition, c.lists),
       thumbs,
     };

@@ -1,11 +1,39 @@
 /** Compound designs: types shared by the engine, renderer, admin, customer flow and print files. Client-safe. */
-export type Shape = '2:3' | '3:4';
-export const SHAPES: Shape[] = ['2:3', '3:4'];
-export const MASTER_SHAPE: Shape = '2:3';
+export type Shape = '2:3' | '3:4' | '3:2' | '4:3';
+export type MasterShape = '2:3' | '3:2';
+export type DerivedShape = '3:4' | '4:3';
+export const PORTRAIT_SHAPES: Shape[] = ['2:3', '3:4'];
+export const LANDSCAPE_SHAPES: Shape[] = ['3:2', '4:3'];
+export const SHAPES: Shape[] = ['2:3', '3:4', '3:2', '4:3'];
 /** width ÷ height */
-export const SHAPE_ASPECT: Record<Shape, number> = { '2:3': 2 / 3, '3:4': 3 / 4 };
-/** Height of the smallest print sold in each shape (2:3 Medium 20×30; 3:4 Small 15×20): minimum text sizes are checked there */
-export const SMALLEST_PRINT_HEIGHT_CM: Record<Shape, number> = { '2:3': 30, '3:4': 20 };
+export const SHAPE_ASPECT: Record<Shape, number> = { '2:3': 2 / 3, '3:4': 3 / 4, '3:2': 3 / 2, '4:3': 4 / 3 };
+/** Height of the smallest print sold in each shape (2:3 Medium 20×30; 3:4 Small 15×20): minimum text sizes are checked there.
+ *  Landscape Medium 30×20 and Small 20×15 are the portrait products turned. */
+export const SMALLEST_PRINT_HEIGHT_CM: Record<Shape, number> = { '2:3': 30, '3:4': 20, '3:2': 20, '4:3': 15 };
+/** True for 3:2 and 4:3 */
+export function isLandscapeShape(s: Shape): boolean { return s === '3:2' || s === '4:3'; }
+/** The master shape of a template: 3:2 when its shapes include a landscape shape, else 2:3 */
+export function masterShapeOf(shapes: readonly Shape[]): MasterShape {
+  return shapes.includes('3:2') || shapes.includes('4:3') ? '3:2' : '2:3';
+}
+/** The derived (patch) shape of a template: 4:3 for a landscape template, else 3:4 */
+export function derivedShapeOf(shapes: readonly Shape[]): DerivedShape {
+  return masterShapeOf(shapes) === '3:2' ? '4:3' : '3:4';
+}
+/** The master shape of the orientation a shape belongs to */
+export function masterShapeFor(s: Shape): MasterShape { return isLandscapeShape(s) ? '3:2' : '2:3'; }
+/** True for 3:4 and 4:3 */
+export function isDerivedShape(s: Shape): boolean { return s === '3:4' || s === '4:3'; }
+/** The master shape of a render spec, read from the layouts it holds */
+export function specMasterShape(spec: { layouts: Partial<Record<Shape, unknown>> }): MasterShape {
+  return spec.layouts['3:2'] || spec.layouts['4:3'] ? '3:2' : '2:3';
+}
+/** The suffix of a rendered shape's public id: 2:3 gives 2x3, 4:3 gives 4x3 */
+export function shapeIdSuffix(s: Shape): string { return s.replace(':', 'x'); }
+/** The orientation of a render spec */
+export function specOrientation(spec: { layouts: Partial<Record<Shape, unknown>> }): 'portrait' | 'landscape' {
+  return specMasterShape(spec) === '3:2' ? 'landscape' : 'portrait';
+}
 export const MAX_SLOTS = 4;
 /** Tag put on every compound design in image_catalog.tags (code that must skip them reads tags, not the new column) */
 export const COMPOUND_TAG = 'compound-design';
@@ -96,21 +124,27 @@ export interface Layout { background: BackgroundDef | null; safe: Safe; layers: 
 export interface LayoutPatch { background?: Record<string, unknown> | null; safe?: Partial<Safe>; items?: Record<string, Record<string, unknown>> }
 
 export type VariableDef =
-  | { key: string; kind: 'name'; label: string; maxLength: number; slot: string }
+  | { key: string; kind: 'name'; label: string; maxLength: number; slot: string;
+      /** which pet of the slot, 1 = leftmost; absent = 1 */
+      pet?: number }
   | { key: string; kind: 'choice'; label: string; list: string; default?: string }
   | { key: string; kind: 'date'; label: string; format: 'long-upper' };
 
-export interface SlotDef { id: string; label: string }
+export interface SlotDef {
+  id: string; label: string;
+  /** Labels of the pets this slot's picture holds, left to right (2 to 4), e.g. ['Left pet', 'Right pet']. Absent: one pet, labelled by `label`. */
+  pets?: string[];
+}
 
 export interface TemplateDefinition {
   schema: 1;
-  /** must include '2:3' */
+  /** portrait: 2:3 (and optionally 3:4); landscape: 3:2 (and optionally 4:3); never mixed */
   shapes: Shape[];
   slots: SlotDef[];
   variables: VariableDef[];
   /** named colours, '#RRGGBB' */
   colours: Record<string, string>;
-  layouts: { '2:3': Layout; '3:4'?: LayoutPatch };
+  layouts: { '2:3'?: Layout; '3:4'?: LayoutPatch; '3:2'?: Layout; '4:3'?: LayoutPatch };
 }
 
 export interface SlotPicture { slot: string; publicId: string; width: number; height: number }
@@ -135,7 +169,7 @@ export interface DesignCompound {
   templateId: string;
   /** image_catalog ids of the (hidden) designs whose clean pictures fill the slots, in slot order */
   slotSources: string[];
-  overrides?: { all?: LayoutPatch; '2:3'?: LayoutPatch; '3:4'?: LayoutPatch };
+  overrides?: { all?: LayoutPatch } & Partial<Record<Shape, LayoutPatch>>;
   /** values shown on the catalogue picture */
   example: Record<string, string>;
   baked?: { versionId: string; spec: RenderSpec; renders: Partial<Record<Shape, string>>; at: string } | null;

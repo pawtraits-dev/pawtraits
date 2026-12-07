@@ -54,7 +54,7 @@ const lists: ChoiceList[] = [
 const U = (i: number) => `00000000-0000-4000-8000-00000000000${i}`;
 const starter = (key: string): TemplateDefinition => {
   const d = clone(STARTER_TEMPLATES.find(s => s.key === key)!.definition);
-  const bg = d.layouts['2:3'].background;
+  const bg = d.layouts['2:3']!.background;
   if (bg && bg.kind === 'image') bg.publicId = 'test/paper';
   d.variables.push({ key: 'date', kind: 'date', label: 'Date', format: 'long-upper' });
   return d;

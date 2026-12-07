@@ -39,7 +39,8 @@ export function editorGeometry(r: LayoutResult): EditorGeometry {
 }
 
 export function shapeCanvas(shape: Shape, longPx: number): { width: number; height: number } {
-  return { width: Math.round(longPx * SHAPE_ASPECT[shape]), height: longPx };
+  const a = SHAPE_ASPECT[shape];
+  return a <= 1 ? { width: Math.round(longPx * a), height: longPx } : { width: longPx, height: Math.round(longPx / a) };
 }
 
 /** Smallest letter size in pixels on the trim of `target`, given the template's minimum in points on the smallest print */

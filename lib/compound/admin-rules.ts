@@ -1,5 +1,6 @@
 /** Compound designs, admin side: pure rules for choice lists, subjects and titles. Client-safe. */
-import { COMPOUND_TAG, type ChoiceList } from './types';
+import { COMPOUND_TAG, type ChoiceList, type TemplateDefinition } from './types';
+import { totalPets } from './pets';
 
 const KEY = /^[a-z][a-z0-9_]{1,39}$/;
 const PLACEHOLDERS = /\{(?:name|name_[1-4]|date)\}/g;
@@ -63,4 +64,15 @@ export function canShowInShop(input: { shown: boolean; enabled: boolean; templat
   if (input.templateStatus !== 'live') return { ok: false, message: 'Set the template to Live first.' };
   if (!input.baked) return { ok: false, message: 'Save the design first so its pictures are drawn.' };
   return { ok: true };
+}
+
+/** A template that already has designs keeps its orientation and number of pets: those designs' pictures,
+ *  catalogue format and per-shape adjustments were made for them. Returns plain messages; empty means fine. */
+export function templateChangeProblems(prev: TemplateDefinition | null | undefined, next: TemplateDefinition, designCount: number): string[] {
+  if (!prev || designCount === 0) return [];
+  const landscape = (d: TemplateDefinition) => (d.shapes ?? []).some(sh => sh === '3:2' || sh === '4:3');
+  const out: string[] = [];
+  if (landscape(prev) !== landscape(next)) out.push(`This template already has designs, so it must stay ${landscape(prev) ? 'landscape' : 'portrait'}. Start a new template for ${landscape(next) ? 'landscape' : 'portrait'}.`);
+  if (totalPets(prev) !== totalPets(next)) out.push('This template already has designs, so the number of pets can’t change. Start a new template instead.');
+  return out;
 }

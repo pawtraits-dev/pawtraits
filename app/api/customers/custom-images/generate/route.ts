@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse, after } from 'next/server';
-import { buildSizeInstruction } from '@/lib/breed-size-mapping';
 import { loadSlots, subjectsOf } from '@/lib/catalog/slots-server';
-import { slotNow } from '@/lib/catalog/slots';
+import { sizeInstructionFor, slotPlanFor } from '@/lib/customise/multi-pet';
 import { createClient } from '@supabase/supabase-js';
 import { v2 as cloudinary } from 'cloudinary';
 import { type SlotReplacement } from '@/lib/variation-prompt-builder';
@@ -21,6 +20,7 @@ import {
   type PetUpload, type PreparedDesign, type Timings,
 } from '@/lib/customise/generate-job';
 import { loadCompoundForGeneration, nameValuesInSlotOrder } from '@/lib/compound/customer';
+import { totalPets } from '@/lib/compound/pets';
 import { generateCompoundImage } from '@/lib/compound/generate';
 import { loadSlotSourcePictures } from '@/lib/compound/server';
 import { buildRenderSpec, customerFitMessage, fitProblems } from '@/lib/compound/spec';
@@ -235,9 +235,9 @@ export async function POST(request: NextRequest) {
       const checked = validateValues(compound.definition, compound.lists, sent);
       if (!checked.ok) return NextResponse.json({ error: Object.values(checked.errors)[0] }, { status: 400 });
       compoundValues = checked.values;
-      const slotCount = compound.definition.slots.length;
-      if (petIds.length !== slotCount) {
-        return NextResponse.json({ error: slotCount > 1 ? 'Please add a photo for each pet.' : 'Please add a photo of your pet.' }, { status: 400 });
+      const photoCount = totalPets(compound.definition);
+      if (petIds.length !== photoCount) {
+        return NextResponse.json({ error: photoCount > 1 ? 'Please add a photo for each pet.' : 'Please add a photo of your pet.' }, { status: 400 });
       }
       try {
         const pictures = await loadSlotSourcePictures(supabase, compound.definition.slots, compound.design.slotSources);
@@ -449,18 +449,8 @@ export async function POST(request: NextRequest) {
     }
 
     // Calculate relative size instruction for multi-subject images
-    let sizeInstruction: string | undefined;
-    if (petImageUrls.length > 1) {
-      const petSizeData = petsData.map(pet => ({
-        name: pet?.name || 'Pet',
-        breedSlug: pet?.breeds?.slug,
-        weight: pet?.weight ? Number(pet.weight) : undefined,
-        animalType: (pet?.animal_type || 'dog') as 'dog' | 'cat'
-      }));
-
-      sizeInstruction = buildSizeInstruction(petSizeData);
-      console.log('📏 Size instruction generated:', sizeInstruction);
-    }
+    const sizeInstruction = petImageUrls.length > 1 ? sizeInstructionFor(petsData) : undefined;
+    if (sizeInstruction !== undefined) console.log('📏 Size instruction generated:', sizeInstruction);
 
     const firstPet = petsData[0];
     const { kit, slogan, words, caption, frame, petName } = await designOptions(supabase, {
@@ -528,13 +518,8 @@ export async function POST(request: NextRequest) {
     let slotPlan: SlotReplacement[] | undefined;
     if (petImageUrls.length > 1) {
       const slots = await loadSlots(supabase, subjectsOf(catalogImage as any));
-      if (slots.length === petImageUrls.length) {
-        slotPlan = slots.map((slot, i) => ({
-          label: slot.label,
-          now: slotNow(slot),
-          newPet: petsData[i] ? { name: petsData[i].name, breed: petsData[i].breeds?.name, animalType: petsData[i].animal_type } : undefined,
-        }));
-      } else {
+      slotPlan = slotPlanFor(slots, petsData);
+      if (!slotPlan) {
         console.warn(`⚠️ ${petImageUrls.length} photos for ${slots.length} pets in the design; using the general prompt`);
       }
     }

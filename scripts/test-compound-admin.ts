@@ -1,5 +1,5 @@
 // Run: npx tsx scripts/test-compound-admin.ts   (no network, no database)
-import { canShowInShop, designTitle, subjectsForSlots, validateChoiceListInput, withCompoundTag } from '../lib/compound/admin-rules';
+import { canShowInShop, designTitle, templateChangeProblems, subjectsForSlots, validateChoiceListInput, withCompoundTag } from '../lib/compound/admin-rules';
 import { validateDefinition } from '../lib/compound/definition';
 import { STARTER_TEMPLATES } from '../lib/compound/starters';
 import { COMPOUND_TAG } from '../lib/compound/types';
@@ -81,6 +81,19 @@ const noPics = canShowInShop({ ...base, baked: false });
 ok('show: not baked', !noPics.ok && noPics.message === 'Save the design first so its pictures are drawn.', noPics);
 ok('show: setting checked before template', !canShowInShop({ shown: true, enabled: false, templateStatus: 'draft', baked: false }).ok && (canShowInShop({ shown: true, enabled: false, templateStatus: 'draft', baked: false }) as any).message.startsWith('Turn on'));
 ok('hide: always ok', canShowInShop({ shown: false, enabled: false, templateStatus: 'draft', baked: false }).ok);
+
+// templateChangeProblems: a template with designs keeps its orientation and pet count
+{
+  const def = (k: string) => STARTER_TEMPLATES.find(t => t.key === k)!.definition;
+  const mug = def('mugshot'), pair = def('mugshot-pair'), wpair = def('wanted-pair');
+  ok('change: same template is fine', templateChangeProblems(mug, mug, 3).length === 0);
+  ok('change: no designs yet is fine', templateChangeProblems(mug, pair, 0).length === 0);
+  ok('change: no previous version is fine', templateChangeProblems(null, pair, 5).length === 0);
+  const turned = templateChangeProblems(mug, pair, 2);
+  ok('change: portrait to landscape refused', turned.some(m => m.includes('must stay portrait')), turned);
+  ok('change: pet count change refused', templateChangeProblems(mug, wpair, 1).some(m => m.includes('number of pets')));
+  ok('change: landscape back to portrait refused', templateChangeProblems(pair, mug, 1).some(m => m.includes('must stay landscape')));
+}
 
 console.log(`compound-admin: ${pass} passed`);
 if (fail > 0) { console.log(`compound-admin: ${fail} FAILED`); process.exit(1); }

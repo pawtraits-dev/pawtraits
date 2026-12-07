@@ -88,8 +88,9 @@ export async function createOrderItems(
         // A compound picture is still rendered at print size afterwards (finishPrintFiles reads this marker)
         if (img.compound) {
           const { compoundShapeFor } = await import('@/lib/compound/print');
-          const shape = compoundShapeFor(productData);
-          printMeta = { compound: { shape: shape ?? '2:3', state: shape && img.compound.spec.layouts[shape] ? 'pending' : 'skipped' } };
+          const { specMasterShape, specOrientation } = await import('@/lib/compound/types');
+          const shape = compoundShapeFor(productData, specOrientation(img.compound.spec));
+          printMeta = { compound: { shape: shape ?? specMasterShape(img.compound.spec), state: shape && img.compound.spec.layouts[shape] ? 'pending' : 'skipped' } };
         }
       }
     }

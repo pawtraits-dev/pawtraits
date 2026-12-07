@@ -128,7 +128,7 @@ async function golden() {
   const bc = createCanvas(bgImg.width, bgImg.height); const bg2 = bc.getContext('2d'); bg2.drawImage(bgImg, 0, 0);
   const bd = bg2.getImageData(0, 0, bgImg.width, bgImg.height);
   const rawBox = detectContentBox(new Uint8ClampedArray(bd.data), bgImg.width, bgImg.height);
-  const paperDef = def('wanted').layouts['2:3'].background as Extract<NonNullable<TemplateDefinition['layouts']['2:3']['background']>, { kind: 'image' }>;
+  const paperDef = def('wanted').layouts['2:3']!.background as Extract<NonNullable<NonNullable<TemplateDefinition['layouts']['2:3']>['background']>, { kind: 'image' }>;
   adjustImage(bd.data, bgImg.width, bgImg.height, paperDef.adjust ?? {});
   const box = detectContentBox(bd.data, bgImg.width, bgImg.height);
   bg2.putImageData(bd, 0, 0);
@@ -273,6 +273,84 @@ async function golden() {
     ok('7. print render under 30 s', ms < 30000, ms);
     ok('7. no layout problems at print size', r.layout.problems.length === 0, r.layout.problems);
     console.log(`Print render wanted pair 3:4 with bleed: ${ms} ms, rss ${Math.round(process.memoryUsage().rss / 1048576)} MB`);
+  }
+
+  // ---------- mugshot pair (landscape, one slot, two pets) ----------
+  if (!fs.existsSync(path.join(FX, 'mugshot-pair-full.png'))) console.log('NOTE: mugshot-pair-full.png missing; pair golden renders skipped');
+  else {
+    const pair = pic('pets', 'mugshot-pair-full.png', 2688, 1792);
+    const same = { name_1: 'DAISY', name_2: 'BISCUIT', charge_1: 'SNACK THIEF', charge_2: 'SOFA HOG' };
+    const long = { name_1: 'SIR WIGGLESWORTH', name_2: 'SIR WIGGLESWORTH', charge_1: 'SOCK BANDIT', charge_2: 'TREAT SMUGGLER' };
+    const pairJobs: Job[] = [
+      { name: 'mugshot_pair_3x2_0.png', spec: spec('mugshot-pair', same, [pair]), target: T('3:2', 2688, 1792) },
+      { name: 'mugshot_pair_4x3_0.png', spec: spec('mugshot-pair', same, [pair]), target: T('4:3', 2688, 2016) },
+      { name: 'mugshot_pair_3x2_long.png', spec: spec('mugshot-pair', long, [pair]), target: T('3:2', 2688, 1792) },
+      { name: 'mugshot_pair_4x3_long.png', spec: spec('mugshot-pair', long, [pair]), target: T('4:3', 2688, 2016) },
+    ];
+    // where the owner's picture has its two boards, as fractions of the whole picture (measured by eye)
+    const BOARDS = [
+      { n: '1', id: 'board1', x0: 0.137, x1: 0.458, top: 0.705 },
+      { n: '2', id: 'board2', x0: 0.531, x1: 0.840, top: 0.727 },
+    ];
+    const pairRes: Record<string, { canvas: Canvas; layout: LayoutResult; images: RenderImages }> = {};
+    for (const j of pairJobs) {
+      const images = await loadSpecImages(j.spec, j.target.shape);
+      const [r, ms] = time(() => renderToCanvas(j.spec, j.target, images));
+      save(j.name, r.canvas);
+      pairRes[j.name] = { ...r, images };
+      ok(`P1 no layout problems: ${j.name}`, r.layout.problems.length === 0, r.layout.problems);
+      const sf = j.spec.layouts[j.target.shape]!.safe, tr = r.layout.trim;
+      const safe = { x: tr.x + sf.left * tr.w, y: tr.y + sf.top * tr.h, r: tr.x + tr.w * (1 - sf.right), b: tr.y + tr.h * (1 - sf.bottom) };
+      const worst = Object.entries(r.layout.inkBoxes).map(([id, b]) => ({ id, m: Math.min(b.x - safe.x, b.y - safe.y, safe.r - (b.x + b.w), safe.b - (b.y + b.h)) })).sort((a, b) => a.m - b.m)[0];
+      console.log(`${j.name}: ${ms} ms; tightest to the safe area: ${worst?.id} ${worst?.m.toFixed(1)} px`);
+
+      const { canvas, layout } = r;
+      const alone = drawLayout(only(layout, o => o.op === 'picture'), images);
+      const a = pixels(canvas), b = pixels(alone), W = canvas.width, H = canvas.height;
+      let maxd = 0;
+      for (let i = 0; i < Math.floor(H * 0.70) * W * 4; i++) { if ((i & 3) === 3) continue; const d = Math.abs(a[i] - b[i]); if (d > maxd) maxd = d; }
+      ok(`P2 photo untouched above 0.70: ${j.name}`, maxd <= 1, maxd);
+      for (const bd of BOARDS) {
+        const rc = layout.places[bd.id].rect;
+        let chalk = 0, base = 0;
+        for (let y = Math.max(0, Math.floor(rc.y)); y < Math.min(H, Math.ceil(rc.y + rc.h)); y++) for (let x = Math.max(0, Math.floor(rc.x)); x < Math.min(W, Math.ceil(rc.x + rc.w)); x++) {
+          const q = (y * W + x) * 4;
+          if (0.299 * a[q] + 0.587 * a[q + 1] + 0.114 * a[q + 2] > CHALK_LUMA) chalk++;
+          if (0.299 * b[q] + 0.587 * b[q + 1] + 0.114 * b[q + 2] > CHALK_LUMA) base++;
+        }
+        ok(`P3 chalk pixels on ${bd.id}: ${j.name}`, chalk - base > 300, { chalk, base });
+        const F = layout.places[bd.id].frame;
+        const ids = ['name', 'rule', 'charge_label', 'charge'].map(k => k + bd.n);
+        const bad = ids.filter(id => {
+          const ib = layout.inkBoxes[id];
+          if (!ib) return true;
+          return ib.x < F.x + bd.x0 * F.w || ib.x + ib.w > F.x + bd.x1 * F.w || ib.y < F.y + bd.top * F.h;
+        });
+        ok(`P4 words on ${bd.id}: ${j.name}`, bad.length === 0, bad.map(id => ({ id, ink: layout.inkBoxes[id], F })));
+      }
+    }
+    {
+      const again = renderToCanvas(pairJobs[0].spec, pairJobs[0].target, pairRes[pairJobs[0].name].images).canvas;
+      ok('P5 same spec twice → identical PNG: mugshot_pair_3x2_0.png', png(again).equals(png(pairRes[pairJobs[0].name].canvas)));
+    }
+    {
+      const ims = pairJobs.map(j => pairRes[j.name].canvas);
+      const ws = ims.map(im => Math.round(im.width * 600 / im.height));
+      const s = createCanvas(ws.reduce((a, b) => a + b, 0) + 30, 600); const g = s.getContext('2d');
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, s.width, s.height);
+      (g as unknown as { quality: string }).quality = 'best';
+      let x = 0; ims.forEach((im, i) => { g.drawImage(im, x, 0, ws[i], 600); x += ws[i] + 10; });
+      fs.writeFileSync(path.join(OUT, 'mugshot_pair_contact.jpg'), s.toBuffer('image/jpeg', { quality: 0.88 }));
+    }
+    {
+      const j = pairJobs[2];
+      const target: RenderTarget = { shape: '3:2', width: 3543, height: 2362, bleed: 18 };
+      const [r, ms] = time(() => renderToCanvas(j.spec, target, pairRes[j.name].images));
+      ok('P6 pair bleed canvas 3579×2398', r.canvas.width === 3579 && r.canvas.height === 2398, [r.canvas.width, r.canvas.height]);
+      ok('P6 pair print render under 30 s', ms < 30000, ms);
+      ok('P6 no layout problems at print size', r.layout.problems.length === 0, r.layout.problems);
+      console.log(`Print render mugshot pair 3:2 with bleed: ${ms} ms`);
+    }
   }
   console.log(`Golden renders written to ${OUT}`);
 }

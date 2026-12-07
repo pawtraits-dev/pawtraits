@@ -1,9 +1,11 @@
 /** Compound designs: customer variables, value checking and placeholder filling. Pure and client-safe. */
 import { PET_NAME_MAX, cleanPetName } from '../picture-words';
+import { photoIndexOf } from './pets';
 import type { ChoiceList, TemplateDefinition } from './types';
 
 export interface CustomerVariable {
   key: string; kind: 'name' | 'choice'; label: string;
+  /** position of this pet in the customer's photo list (0-based): slots in order, pets left to right inside a slot */
   maxLength?: number; slotIndex?: number; options?: string[]; default?: string;
 }
 
@@ -12,7 +14,7 @@ export function customerVariables(def: TemplateDefinition, lists: ChoiceList[]):
   const out: CustomerVariable[] = [];
   for (const v of def.variables) {
     if (v.kind === 'name') {
-      out.push({ key: v.key, kind: 'name', label: v.label, maxLength: Math.min(v.maxLength, PET_NAME_MAX), slotIndex: def.slots.findIndex(s => s.id === v.slot) });
+      out.push({ key: v.key, kind: 'name', label: v.label, maxLength: Math.min(v.maxLength, PET_NAME_MAX), slotIndex: photoIndexOf(def, v.slot, v.pet ?? 1) });
     } else if (v.kind === 'choice') {
       const list = lists.find(l => l.key === v.list);
       const options = list ? list.options.slice() : [];
