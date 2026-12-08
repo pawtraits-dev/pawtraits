@@ -35,7 +35,8 @@ const pages = async (rowCount: number, startRow: number) => {
     eq(rows[0].address.lines[0], 'Steve Quilter', 'the row carries the address');
     eq(rows[0].address.postcode, 'NW6 1DT', 'postcode tidied');
     eq(rows[0].rear.title, 'Game Day Glory', 'the row carries the rear label');
-    eq(rows[0].rear.ref, 'PW-1-1', 'rear ref is the packing slip ref');
+    eq(rows[0].rear.ref, undefined, 'no reference on the rear label');
+    eq(rows[0].address.ref, 'PW-1', 'the address label carries the order reference');
   }
   // Two prints: two rows, same address; quantity 2: two rows
   {
@@ -66,7 +67,9 @@ const pages = async (rowCount: number, startRow: number) => {
   // Thumbnails and pet names flow through
   {
     const r = buildCombinedRows([order()], null, DEFAULT_REFERRAL_RATES, { petNames: new Map([['a', 'Biscuit']]), publicIds: new Map([['a', 'pub/1']]) });
-    eq(r.rows[0].rear.kicker, 'MADE FOR BISCUIT', 'pet name');
+    eq(r.rows[0].rear.petLine, 'Made for Biscuit', 'pet name');
+    eq(buildCombinedRows([order()], null, DEFAULT_REFERRAL_RATES, { petNames: new Map([['a', 'Uploaded Pet']]) }).rows[0].rear.petLine, undefined, 'placeholder pet name: no line');
+    eq(buildCombinedRows([order()], null, DEFAULT_REFERRAL_RATES, { titles: new Map([['a', 'Midnight Sonata']]) }).rows[0].rear.title, 'Midnight Sonata', 'design name flows through');
     eq(Array.from(r.thumbKeys.keys()), ['pub/1'], 'thumbnail key collected');
   }
   // Page counts
@@ -87,7 +90,7 @@ const pages = async (rowCount: number, startRow: number) => {
       order({ id: 'o2', order_number: 'PW-2', shipping_first_name: 'Bartholomew', shipping_last_name: 'Featherstonehaugh-Cholmondeley', shipping_address_line_1: 'The Old Rectory, Church Lane, Great Snoring', shipping_city: 'Fakenham', shipping_postcode: 'nr21 0ha', order_items: [foamex('c', 'Sir Barkalot')] }),
       order({ id: 'o3', order_number: 'PW-3', shipping_country: 'FR', shipping_city: 'Paris', shipping_postcode: '75001', order_items: [foamex('d', 'Le Chien', 3)] }),
     ];
-    const { rows } = buildCombinedRows(orders, null, DEFAULT_REFERRAL_RATES, { petNames: new Map([['a', 'Biscuit'], ['d', 'Fifi']]) });
+    const { rows } = buildCombinedRows(orders, null, DEFAULT_REFERRAL_RATES, { petNames: new Map([['a', 'Biscuit'], ['b', 'Uploaded Pet'], ['d', 'Fifi']]) });
     fs.writeFileSync('/tmp/combined-labels-sample.pdf', await generateCombinedLabels(rows, { startRow: 2, showGuides: true }));
     console.log(`sample: ${rows.length} rows, /tmp/combined-labels-sample.pdf`);
   }
