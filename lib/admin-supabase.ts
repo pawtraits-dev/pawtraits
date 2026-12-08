@@ -855,6 +855,11 @@ export class AdminSupabaseService {
     return `/api/admin/orders/fulfilment/rear-labels?ids=${orderIds.map(encodeURIComponent).join(',')}&start=${Math.min(21, Math.max(1, Math.floor(start) || 1))}`;
   }
 
+  /** URL of the address labels PDF (same sheet as the rear labels; `start` is the first label position, 1–21). */
+  getAddressLabelsUrl(orderIds: string[], start = 1): string {
+    return `/api/admin/orders/fulfilment/address-labels?ids=${orderIds.map(encodeURIComponent).join(',')}&start=${Math.min(21, Math.max(1, Math.floor(start) || 1))}`;
+  }
+
   /** URL of the Royal Mail Click & Drop import CSV. */
   getClickAndDropCsvUrl(orderIds: string[]): string {
     return `/api/admin/orders/fulfilment/click-and-drop?ids=${orderIds.map(encodeURIComponent).join(',')}`;

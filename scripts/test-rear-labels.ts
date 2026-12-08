@@ -25,17 +25,17 @@ const rates = { friendPct: 15, referrerPct: 5 };
 {
   const o = { id: 'o1', order_number: 'PW-1', order_items: [item('a', { quantity: 2 })] };
   const { labels } = buildRearLabels([o], null, rates);
-  eq(labels.length, 2, 'quantity 2 gives two labels');
+  eq(labels.length, 4, 'quantity 2 gives four labels (two copies each)');
   eq(labels[0], labels[1], 'identical labels');
   const dl = { id: 'o2', order_number: 'PW-2', order_items: [item('d', { product_data: { product_type: 'digital_download' } })] };
   eq(buildRearLabels([dl], null, rates).labels.length, 0, 'download-only gives none');
   const stall = { id: 'o3', order_number: 'PW-3', order_items: [item('s', { product_data: { product_type: 'stall_print' } })] };
   eq(buildRearLabels([stall], null, rates).labels.length, 0, 'stall item gives none');
   const mixed = { id: 'o4', order_number: 'PW-4', order_items: [item('d2', { product_data: { product_type: 'digital_download' } }), item('p1'), item('p2', { quantity: 3 })] };
-  eq(buildRearLabels([mixed], null, rates).labels.length, 4, 'mixed order counts only posted items');
+  eq(buildRearLabels([mixed], null, rates).labels.length, 8, 'mixed order counts only posted items');
   // refs use slip indexing (index within postedItems)
   const refs = buildRearLabels([mixed], null, rates).labels.map((l: any) => l.ref);
-  eq(refs, ['PW-4-1', 'PW-4-2', 'PW-4-2', 'PW-4-2'], 'refs match the slip indexing');
+  eq(refs, ['PW-4-1', 'PW-4-1', 'PW-4-2', 'PW-4-2', 'PW-4-2', 'PW-4-2', 'PW-4-2', 'PW-4-2'], 'refs match the slip indexing');
   eq(refs[0], itemRef(mixed, 0), 'first ref is itemRef index 0');
 }
 
@@ -43,8 +43,8 @@ const rates = { friendPct: 15, referrerPct: 5 };
 {
   const split = { id: 'o5', order_number: 'PW-5', gelato_order_id: 'G1', order_items: [item('f', { quantity: 2, fulfillment_provider: 'self_print' }), item('m', { fulfillment_provider: 'gelato' })] };
   const { labels } = buildRearLabels([split], null, rates);
-  eq(labels.length, 2, 'split order: two labels for the foamex, none for the Gelato line');
-  eq(labels.map((l: any) => l.ref), ['PW-5-1', 'PW-5-1'], 'split order: refs follow our own lines');
+  eq(labels.length, 4, 'split order: four labels (two copies each) for the foamex, none for the Gelato line');
+  eq(labels.map((l: any) => l.ref), ['PW-5-1', 'PW-5-1', 'PW-5-1', 'PW-5-1'], 'split order: refs follow our own lines');
 }
 
 // pet name
@@ -93,9 +93,10 @@ const rates = { friendPct: 15, referrerPct: 5 };
 {
   const o = { id: 'o', order_number: 'PW-9', order_items: [item('a'), item('b')] };
   const r = buildRearLabels([o], null, rates, { breeds: new Map([['a', 'Cocker Spaniel']]) }).labels;
-  eq(r[0].breed, 'Cocker Spaniel', 'breed passed through');
-  eq(r[1].breed, null, 'missing breed is null (the label then shows the title)');
-  eq(r[1].title, 'Game Day Glory', 'title kept for the fallback');
+  eq(r[0].breed, null, 'rear labels no longer show the breed: the bold line is the print\'s name');
+  eq(r[1].breed, null, 'breed stays empty (the label then shows the title)');
+  eq(r[1].title, 'Game Day Glory', 'title is the main line');
+  eq(r[0].paw, true, 'rear labels carry the paw');
   eq(buildRearLabels([o], null, rates).labels[0].breed, null, 'no breed map');
   eq(r[0].ctaMaxLines, 2, 'rear labels may wrap to two lines');
 }

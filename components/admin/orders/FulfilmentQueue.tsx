@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Loader2, FileText, Download, Printer, Package, RefreshCw, AlertTriangle, ExternalLink, Truck, Tag } from 'lucide-react';
+import { Loader2, FileText, Download, Printer, Package, RefreshCw, AlertTriangle, ExternalLink, Truck, Tag, MapPin } from 'lucide-react';
 import RoyalMailLabelsDialog from './RoyalMailLabelsDialog';
 import { STAGE_TEXT, type TrackingStage } from '@/lib/shipping/royal-mail/status';
 import { useToast } from '@/components/ui/use-toast';
@@ -260,6 +260,10 @@ export default function FulfilmentQueue() {
                 <Button size="sm" variant="outline" disabled={!selectedIds.length}
                   onClick={() => window.open(adminService.getRearLabelsUrl(selectedIds, rearStart), '_blank')}>
                   <Tag className="w-4 h-4 mr-1.5" />Rear labels
+                </Button>
+                <Button size="sm" variant="outline" disabled={!selectedIds.length}
+                  onClick={() => window.open(adminService.getAddressLabelsUrl(selectedIds, rearStart), '_blank')}>
+                  <MapPin className="w-4 h-4 mr-1.5" />Address labels
                 </Button>
                 <label className="flex items-center gap-1 text-xs text-gray-600">
                   Start at
