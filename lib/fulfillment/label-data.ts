@@ -4,7 +4,7 @@
  */
 import { NextRequest } from 'next/server';
 import { v2 as cloudinary } from 'cloudinary';
-import { selfPrintItems } from '@/lib/fulfillment/shared';
+import { selfPrintItems, designTitle } from '@/lib/fulfillment/shared';
 import { resolveOrderImage } from '@/lib/orders/order-image';
 import { getReferralDetailsForEmails, siteBaseUrl } from '@/lib/referrals/share';
 
@@ -31,8 +31,52 @@ export async function loadReferrals(db: any, orders: any[]): Promise<Map<string,
   return referrals;
 }
 
-/** Pet names (custom images) and picture public ids, keyed by order_items.id: one lookup per kind */
-export async function loadRearExtras(db: any, orders: any[]): Promise<{ petNames: Map<string, string | null>; publicIds: Map<string, string | null> }> {
+/** `.in()` lookups in chunks, so a long id list never makes the request too long (no per-row queries) */
+async function selectIn(db: any, table: string, columns: string, column: string, ids: string[]): Promise<any[]> {
+  const out: any[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data } = await db.from(table).select(columns).in(column, ids.slice(i, i + 150));
+    out.push(...(data ?? []));
+  }
+  return out;
+}
+
+/**
+ * order_items.id → the design's name, for the lines the customer customised (order_items.image_id is a
+ * customer_custom_images.id). Catalogue lines are left out: their own title is already the design's. Four batched
+ * lookups: the custom images, then their designs (image_catalog), the designs' breeds and their themes.
+ * A custom line whose design cannot be found gets the theme-less fallback, never the line's generic title.
+ */
+export async function loadDesignTitles(db: any, orders: any[]): Promise<Map<string, string>> {
+  const items = orders.flatMap(o => selfPrintItems(o));
+  const imageIds = Array.from(new Set(items.map(i => String(i.image_id || '')).filter(i => UUID.test(i))));
+  const titles = new Map<string, string>();
+  if (!imageIds.length) return titles;
+  const customs = await selectIn(db, 'customer_custom_images', 'id, catalog_image_id', 'id', imageIds);
+  if (!customs.length) return titles;
+  const designIds = Array.from(new Set(customs.map(c => c.catalog_image_id).filter(Boolean))) as string[];
+  const designs = designIds.length ? await selectIn(db, 'image_catalog', 'id, description, breed_id, theme_id', 'id', designIds) : [];
+  const breedIds = Array.from(new Set(designs.map(d => d.breed_id).filter(Boolean))) as string[];
+  const themeIds = Array.from(new Set(designs.map(d => d.theme_id).filter(Boolean))) as string[];
+  const [breeds, themes] = await Promise.all([
+    breedIds.length ? selectIn(db, 'breeds', 'id, name, alternative_names', 'id', breedIds) : [],
+    themeIds.length ? selectIn(db, 'themes', 'id, name', 'id', themeIds) : [],
+  ]);
+  const breedById = new Map<string, any>(breeds.map(b => [b.id, b]));
+  const themeById = new Map<string, any>(themes.map(t => [t.id, t]));
+  const designById = new Map<string, any>(designs.map(d => [d.id, d]));
+  const titleByImage = new Map<string, string>();
+  for (const c of customs) {
+    const d = designById.get(c.catalog_image_id);
+    const breed = d ? breedById.get(d.breed_id) : null;
+    titleByImage.set(c.id, designTitle({ description: d?.description, breedName: breed?.name, alternativeNames: breed?.alternative_names, themeName: d ? themeById.get(d.theme_id)?.name : null }));
+  }
+  for (const i of items) { const t = titleByImage.get(String(i.image_id)); if (t) titles.set(i.id, t); }
+  return titles;
+}
+
+/** Pet names (custom images), picture public ids and the design's names for customised lines, keyed by order_items.id */
+export async function loadRearExtras(db: any, orders: any[]): Promise<{ petNames: Map<string, string | null>; publicIds: Map<string, string | null>; titles: Map<string, string> }> {
   const items = orders.flatMap(o => selfPrintItems(o));
   const imageIds = Array.from(new Set(items.map(i => String(i.image_id || '')).filter(Boolean)));
   const uuidIds = imageIds.filter(i => UUID.test(i));   // order_items.image_id is text; custom and catalogue image ids are uuids
@@ -41,10 +85,10 @@ export async function loadRearExtras(db: any, orders: any[]): Promise<{ petNames
     const { data: custom } = await db.from('customer_custom_images').select('id, pet_name').in('id', uuidIds);
     for (const c of custom ?? []) petById.set(c.id, c.pet_name ?? null);
   }
-  const publicIds = await loadPublicIds(db, orders);
+  const [publicIds, titles] = await Promise.all([loadPublicIds(db, orders), loadDesignTitles(db, orders)]);
   const petNames = new Map<string, string | null>();
   for (const i of items) petNames.set(i.id, petById.get(String(i.image_id)) ?? null);
-  return { petNames, publicIds };
+  return { petNames, publicIds, titles };
 }
 
 /** order_items.id → the Cloudinary public id of the line's picture (null when none), for the lines we post */

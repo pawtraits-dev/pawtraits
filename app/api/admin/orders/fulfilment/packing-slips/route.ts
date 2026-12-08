@@ -6,7 +6,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, serviceClient } from '@/lib/qr/server';
 import { generatePackingSlips } from '@/lib/fulfillment/packing-slips';
 import { selfPrintItems } from '@/lib/fulfillment/shared';
-import { loadItemThumbnails } from '@/lib/fulfillment/label-data';
+import { loadItemThumbnails, loadDesignTitles } from '@/lib/fulfillment/label-data';
 import { getSetting, referralRates } from '@/lib/app-settings';
 import { getReferralDetailsForEmails, siteBaseUrl } from '@/lib/referrals/share';
 
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
     if (d) referrals.set(o.id, { code: d.code, shareUrl: d.shareUrl, shortLink: d.shortLink });
   }
 
-  const bytes = await generatePackingSlips(orders, { returnAddress: await getSetting('return_address'), referrals, referralRates: await referralRates(), thumbnails: await loadItemThumbnails(db, orders as any[]) });
+  const bytes = await generatePackingSlips(orders, { returnAddress: await getSetting('return_address'), referrals, referralRates: await referralRates(), thumbnails: await loadItemThumbnails(db, orders as any[]), titles: await loadDesignTitles(db, orders as any[]) });
   const name = orders.length === 1 ? `packing-slip-${orders[0].order_number}.pdf` : `packing-slips-${new Date().toISOString().slice(0, 10)}-${orders.length}.pdf`;
   return new NextResponse(Buffer.from(bytes), {
     headers: {

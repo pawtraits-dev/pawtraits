@@ -596,5 +596,32 @@ const t = async (name: string, fn: () => any) => { await fn(); n++; console.log(
     assert.equal(sr.splitRoutingFields({ selfCount: 1, gelatoCount: 0, gelato: 'none', digitalOk: true }).error_message, null);
   });
 
+  console.log('design names on labels and slips');
+  await t('loadDesignTitles: custom lines get the design name; the breed is never named; catalogue lines are left alone', async () => {
+    const { loadDesignTitles } = require('../lib/fulfillment/label-data');
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const { client } = fakeDb({
+      customer_custom_images: [{ id: id(1), catalog_image_id: id(11) }, { id: id(2), catalog_image_id: id(12) }, { id: id(3), catalog_image_id: null }],
+      image_catalog: [
+        { id: id(11), description: '**Spaniel Sunday Roast** a dog', breed_id: id(21), theme_id: id(31) },
+        { id: id(12), description: '**Duchess of Barkingham** takes tea', breed_id: id(21), theme_id: id(31) },
+      ],
+      breeds: [{ id: id(21), name: 'Cocker Spaniel', alternative_names: ['Cocker'] }],
+      themes: [{ id: id(31), name: 'Sunday Best' }],
+    });
+    const o = { ...order('20'), order_items: [print('c1', '20', { image_id: id(1) }), print('c2', '20', { image_id: id(2) }), print('c3', '20', { image_id: id(3) }), print('cat', '20', { image_id: id(99) })] };
+    const titles = await loadDesignTitles(client, [o]);
+    assert.equal(titles.get('c1'), 'Sunday Best');
+    assert.equal(titles.get('c2'), 'Duchess of Barkingham');
+    assert.equal(titles.get('c3'), 'Your Pawtrait');
+    assert.equal(titles.has('cat'), false);
+    assert.equal((await loadDesignTitles(client, [{ ...order('21'), order_items: [print('x', '21', { image_id: 'not-a-uuid' })] }])).size, 0);
+  });
+  await t('packing slips use the design name for customised lines', async () => {
+    const bytes = await generatePackingSlips([{ ...order('30'), order_items: [print('s1', '30')] }, { ...order('31'), order_items: [print('s2', '31')] }], { titles: new Map([['s1', 'Sunday Best']]) });
+    const { PDFDocument } = require('pdf-lib');
+    assert.equal((await PDFDocument.load(bytes)).getPageCount(), 3);
+  });
+
   console.log(`\n${n} checks passed`);
 })().catch(e => { console.error('\n✗ FAILED:', e); process.exit(1); });

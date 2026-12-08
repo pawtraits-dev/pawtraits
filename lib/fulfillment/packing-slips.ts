@@ -113,6 +113,8 @@ export interface PackingSlipOptions {
   referralRates?: ReferralRates | null;
   /** order_items.id → picture bytes (jpg or png). Used first for each line's thumbnail; a line without one falls back to its image_url, then a grey box. */
   thumbnails?: Map<string, Uint8Array> | null;
+  /** order_items.id → the design's name for customised lines (loadDesignTitles); a line without one uses its own title */
+  titles?: Map<string, string> | null;
 }
 
 /** Break text into lines no wider than maxWidth (words are never split; an over-long word gets its own line) */
@@ -195,12 +197,12 @@ export async function generatePackingSlips(orders: any[], opts: PackingSlipOptio
     } catch { images.set(u, null); }
   }));
 
-  if (orders.length > 1) drawPickSummary(pdf, orders, regular, bold);
+  if (orders.length > 1) drawPickSummary(pdf, orders, regular, bold, opts.titles ?? null);
   for (const order of orders) drawSlip(pdf, order, regular, bold, images, opts);
   return pdf.save();
 }
 
-function drawPickSummary(pdf: PDFDocument, orders: any[], regular: PDFFont, bold: PDFFont) {
+function drawPickSummary(pdf: PDFDocument, orders: any[], regular: PDFFont, bold: PDFFont, titles: Map<string, string> | null) {
   const page = pdf.addPage([A4.w, A4.h]);
   const left = mm(15);
   let y = A4.h - mm(20);
@@ -237,7 +239,7 @@ function drawPickSummary(pdf: PDFDocument, orders: any[], regular: PDFFont, bold
       if (y < mm(20)) return; // one page summary; the per-order slips have everything
       checkbox(page, cols[0], y - 1, mm(3.5));
       page.drawText(safe(itemRef(o, idx)), { x: cols[1], y, size: 9, font: bold, color: BLACK });
-      page.drawText(fit(regular, itemTitle(item), 9, mm(66)), { x: cols[2], y, size: 9, font: regular, color: BLACK });
+      page.drawText(fit(regular, titles?.get(item.id) || itemTitle(item), 9, mm(66)), { x: cols[2], y, size: 9, font: regular, color: BLACK });
       page.drawText(fit(regular, describeOrderItem(item), 9, mm(52)), { x: cols[3], y, size: 9, font: regular, color: BLACK });
       page.drawText(String(item.quantity || 1), { x: cols[4], y, size: 9, font: bold, color: BLACK });
       y -= mm(6);
@@ -320,7 +322,7 @@ function drawSlip(pdf: PDFDocument, order: any, regular: PDFFont, bold: PDFFont,
     }
     const tx = left + box + mm(6);
     const tw = right - tx - mm(30);
-    page.drawText(fit(bold, itemTitle(item), 12, tw), { x: tx, y: top - mm(5), size: 12, font: bold, color: BLACK });
+    page.drawText(fit(bold, opts.titles?.get(item.id) || itemTitle(item), 12, tw), { x: tx, y: top - mm(5), size: 12, font: bold, color: BLACK });
     page.drawText(fit(regular, describeOrderItem(item), 10, tw), { x: tx, y: top - mm(11), size: 10, font: regular, color: BLACK });
     page.drawText(safe(`Ref ${itemRef(order, idx)}`), { x: tx, y: top - mm(17), size: 9, font: regular, color: GREY });
     const meta = item.print_file_meta;
@@ -352,7 +354,7 @@ function drawSlip(pdf: PDFDocument, order: any, regular: PDFFont, bold: PDFFont,
   page.drawLine({ start: { x: left, y: fy + mm(10) }, end: { x: right, y: fy + mm(10) }, color: LIGHT, thickness: 1 });
   page.drawText('Thank you for your order!', { x: left, y: fy + mm(3), size: 13, font: bold, color: PURPLE });
   page.drawText('Printed and packed by hand in London. Your free digital copy is waiting in your Pawtraits account.', { x: left, y: fy - mm(3), size: 9, font: regular, color: BLACK });
-  page.drawText('Questions? support@pawtraits.pics  -  Share your pet\'s portrait and tag us!', { x: left, y: fy - mm(8), size: 9, font: regular, color: GREY });
+  page.drawText('Questions? support@pawtraits.pics  -  Share your pet\'s Pawtrait and tag us!', { x: left, y: fy - mm(8), size: 9, font: regular, color: GREY });
 
   // --- Give X, get Y: the customer's own referral QR, at the very bottom ----
   if (referral) drawReferralPanel(page, referral, regular, bold, left, right, opts.referralRates ?? DEFAULT_REFERRAL_RATES);

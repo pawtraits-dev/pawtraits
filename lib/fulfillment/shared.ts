@@ -184,6 +184,37 @@ export function itemTitle(item: { image_title?: string }): string {
   return (extractDescriptionTitle(item.image_title) || item.image_title || 'Pawtrait').slice(0, 70);
 }
 
+// ---------------------------------------------------------------------------------------------
+// The design's name for a customised line
+
+const BREED_STOP_WORDS = new Set(['the', 'and', 'von', 'van', 'der', 'del', 'des', 'les']);
+
+/** Lower-case words of a breed name that would give the breed away in a title ("Cocker Spaniel" → cocker, spaniel), plus its other names as phrases */
+export function breedWords(breedName?: string | null, alternativeNames?: string[] | null): string[] {
+  const words = new Set<string>();
+  for (const w of String(breedName ?? '').toLowerCase().split(/[^a-zà-öø-ÿ]+/)) if (w.length >= 3 && !BREED_STOP_WORDS.has(w)) words.add(w);
+  for (const alt of alternativeNames ?? []) { const a = String(alt ?? '').toLowerCase().replace(/\s+/g, ' ').trim(); if (a.length >= 3) words.add(a); }
+  return Array.from(words);
+}
+
+/** Does the title contain any of these words (at the start of a word, so plurals and possessives count)? */
+export function namesBreed(title: string, words: string[]): boolean {
+  const t = ` ${title.toLowerCase().replace(/[^a-zà-öø-ÿ0-9]+/g, ' ')} `;
+  return words.some(w => t.includes(` ${w.replace(/[^a-zà-öø-ÿ0-9]+/g, ' ').trim()}`));
+}
+
+/**
+ * The name to print for a line the customer customised. The design's own title is used unless it names the design's
+ * breed (the customer's pet may be another breed: see customPortraitTitle in lib/cart/items.ts); then the design's
+ * theme name, else "Your Pawtrait".
+ */
+export function designTitle(d: { description?: string | null; breedName?: string | null; alternativeNames?: string[] | null; themeName?: string | null }): string {
+  const fallback = (String(d.themeName ?? '').replace(/\s+/g, ' ').trim() || 'Your Pawtrait').slice(0, 70);
+  const title = extractDescriptionTitle(d.description ?? undefined).replace(/\s+/g, ' ').trim();
+  if (!title || namesBreed(title, breedWords(d.breedName, d.alternativeNames))) return fallback;
+  return title.slice(0, 70);
+}
+
 /** Per-item reference printed on the slip, e.g. "PW-1234-2". */
 export function itemRef(order: { order_number: string }, index: number): string {
   return `${order.order_number}-${index + 1}`;

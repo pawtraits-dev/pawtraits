@@ -7,7 +7,7 @@ export {};
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { PDFDocument } = require('pdf-lib');
-const { buildAddressLabels } = require('../lib/fulfillment/address-labels');
+const { buildAddressLabels, addressRefOf, addressNameOf } = require('../lib/fulfillment/address-labels');
 const { buildRearLabels, REAR_LABEL_COPIES } = require('../lib/fulfillment/rear-labels');
 const { generateAddressLabels, generatePrintLabels } = require('../lib/stock/print-labels');
 const { DEFAULT_REFERRAL_RATES } = require('../lib/referrals/rates');
@@ -60,6 +60,23 @@ const order = (o: any = {}) => ({ id: 'o1', order_number: 'PW-1', shipping_first
     eq(buildAddressLabels([]).length, 0, 'empty');
   }
 
+  // Order reference: short as is; long ones as "Ref " and the last 8 characters
+  {
+    eq(buildAddressLabels([order()])[0].ref, 'PW-1', 'a short reference is printed as is');
+    eq(addressRefOf('PW-1234567890123'), 'Ref 67890123', 'a 16-character reference: Ref + last 8');
+    eq(addressRefOf('PW-1796234543574-8HFnPw'), 'Ref 4-8HFnPw', 'the real long reference');
+    eq(addressRefOf('PW-12345678901'), 'PW-12345678901', 'exactly 14 characters stays whole');
+    eq(buildAddressLabels([order({ order_number: 'PW-1796234543574-8HFnPw' })])[0].ref, 'Ref 4-8HFnPw', 'built into the label');
+    eq(addressRefOf(null), '', 'no order number: none');
+  }
+  // The name is the shipping name: never a placeholder or an email address
+  {
+    eq(addressNameOf(order({ shipping_first_name: 'Uploaded', shipping_last_name: 'Pet' })), '', 'placeholder name is not printed');
+    eq(addressNameOf(order({ shipping_first_name: 'steve@example.com', shipping_last_name: '' })), '', 'an email is not printed as a name');
+    eq(addressNameOf(order({ customer_email: 'steve@example.com', shipping_first_name: 'Steve', shipping_last_name: 'Quilter' })), 'Steve Quilter', 'the shipping name, not the customer email');
+    ok(!JSON.stringify(buildAddressLabels([order({ customer_email: 'steve@example.com' })])).includes('@'), 'no email anywhere on the label');
+  }
+
   // PDF generation
   const many = (n: number) => Array.from({ length: n }, () => buildAddressLabels([order()])[0]);
   const pages = async (bytes: Uint8Array) => (await PDFDocument.load(bytes)).getPageCount();
@@ -73,6 +90,7 @@ const order = (o: any = {}) => ({ id: 'o1', order_number: 'PW-1', shipping_first
     eq(await pages(await generateAddressLabels([])), 1, 'empty: one blank page');
     const long = { lines: ['Bartholomew Maximilian Featherstonehaugh-Cholmondeley', 'Apartment 1234, The Extremely Long Building Name Residences', 'Flat 22', 'Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch', 'Another', 'And another', 'And another still'], postcode: 'LL61 5UJ', country: 'United Kingdom of Great Britain' };
     ok((await generateAddressLabels([long], { showGuides: true })).length > 1000, 'very long lines still draw');
+    ok((await generateAddressLabels([{ ...long, ref: 'Ref 74-8HFnPw' }], { showGuides: true })).length > 1000, 'very long lines with a reference still draw');
   }
 
   // Rear labels: main line is the title; stall labels unchanged
@@ -81,16 +99,17 @@ const order = (o: any = {}) => ({ id: 'o1', order_number: 'PW-1', shipping_first
     const r = buildRearLabels([o], null, DEFAULT_REFERRAL_RATES, { breeds: new Map([['a', 'Cocker Spaniel']]), petNames: new Map([['a', 'Biscuit']]) }).labels[0];
     eq(r.title, 'Game Day Glory', 'rear label title is the print name');
     ok(!r.breed, 'rear label has no breed, so the title is the bold line');
-    eq(r.kicker, 'MADE FOR BISCUIT', 'kicker kept');
-    eq(r.paw, true, 'paw on rear labels');
-    ok((await generatePrintLabels([r])).length > 1000, 'rear label draws with the paw');
+    eq(r.petLine, 'Made for Biscuit', 'pet line');
+    eq(r.brand, true, 'brand mark on rear labels');
+    eq(r.ref, undefined, 'no reference on a rear label');
+    ok((await generatePrintLabels([r])).length > 1000, 'rear label draws with the brand mark');
     // Stall labels as the trade-orders route builds them: no paw flag, the breed is the main line
     const stall = { title: 'T', breed: 'Labrador Retriever', sizeCode: 'M', sizeText: '20×30 cm', qrUrl: 'https://pawtraits.pics/S/1M' };
-    ok(!('paw' in stall), 'stall labels carry no paw');
+    ok(!('brand' in stall), 'stall labels carry no brand flag');
     const a = await generatePrintLabels([stall]);
-    const b = await generatePrintLabels([{ ...stall, paw: false }]);
+    const b = await generatePrintLabels([{ ...stall, brand: false }]);
     eq(Buffer.from(a).length > 1000, true, 'stall label draws');
-    ok(a.length === b.length, 'paw false draws the same as no paw');
+    ok(a.length === b.length, 'brand false draws the same as no brand');
   }
 
   // Two copies per print unit, adjacent
