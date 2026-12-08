@@ -191,6 +191,24 @@ const t = async (name: string, fn: () => any) => { await fn(); n++; console.log(
     fs.writeFileSync(process.env.SLIP_OUT || '/tmp/packing-slips-test.pdf', bytes);
   });
 
+  await t('packing slips PDF: a supplied thumbnail is embedded; without one the grey box is used', async () => {
+    const { PDFDocument, PDFName, PDFDict } = require('pdf-lib');
+    const imageCount = async (bytes: Uint8Array) => {
+      const doc = await PDFDocument.load(bytes);
+      return doc.context.enumerateIndirectObjects().filter(([, o]: any) => {
+        const d = o instanceof PDFDict ? o : o?.dict;
+        return d && d.get(PDFName.of('Subtype')) === PDFName.of('Image');
+      }).length;
+    };
+    const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+    const o = { ...order('13'), order_items: [print('u1', '13'), print('u2', '13')] };
+    assert.equal(await imageCount(await generatePackingSlips([o])), 0, 'no thumbnails: grey boxes only');
+    const one = await imageCount(await generatePackingSlips([o], { thumbnails: new Map([['u1', png]]) }));   // a PNG with alpha adds a soft mask object
+    assert.ok(one >= 1, 'one line has a picture');
+    assert.equal(await imageCount(await generatePackingSlips([o], { thumbnails: new Map([['u1', png], ['u2', png]]) })), one * 2, 'both lines have one');
+    assert.equal(await imageCount(await generatePackingSlips([o], { thumbnails: new Map([['u1', new Uint8Array([1, 2, 3])]]) })), 0, 'unreadable bytes fall back to the grey box');
+  });
+
   await t('packing slips PDF: a split order gets one page and does not throw', async () => {
     const o = { ...order('12', { gelato_order_id: 'G-12' }), order_items: [
       print('s1', '12', { fulfillment_provider: 'self_print', product_data: { product_type: 'physical_print', size_name: 'Medium', width_cm: 20, height_cm: 30, medium: { name: 'Foamex', slug: 'foamex' } } }),
