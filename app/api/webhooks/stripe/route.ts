@@ -18,6 +18,7 @@ import { markQuizPurchase, quizEmailUrl } from '@/lib/quiz/ways-in';
 import { captureSocialItems } from '@/lib/social/capture';
 import { optOutUrl } from '@/lib/social/opt-out';
 import { countryName, deliveryFor, emailItems, heroImage, petPossessive } from '@/lib/messaging/order-email';
+import { loadEmailTitles } from '@/lib/messaging/email-titles';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -1974,12 +1975,13 @@ async function sendOrderConfirmationEmail(
 
     // Wording for the refreshed design: portrait at the top, plain item lines, delivery promise
     const allDigital = (orderItems || []).length > 0 && (orderItems || []).every((i: any) => i.is_digital || (typeof i.product_data === 'object' && i.product_data?.product_type === 'digital_download'));
-    const hero = heroImage(orderItems || []);
+    const emailTitles = await loadEmailTitles(supabase, orderItems || []);   // design names for customised lines; never throws, gives up after 3 s
+    const hero = heroImage(orderItems || [], emailTitles);
     const delivery = deliveryFor(order.shipping_country);
-    const petLead = petPossessive(hero.alt);
+    const petLead = petPossessive(heroImage(orderItems || []).alt);   // from the stored title ("Custom Pawtrait of Biscuit · ..."), not the design name
     const totalLabel = `£${(order.total_amount / 100).toFixed(2)}`;
     const refreshVars = {
-      items: emailItems(orderItems || [], !!giftStatus),
+      items: emailItems(orderItems || [], !!giftStatus, emailTitles),
       hero_image_url: hero.url,
       hero_alt: hero.alt,
       is_digital_only: allDigital && !isCollected,

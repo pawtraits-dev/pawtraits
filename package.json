@@ -19,6 +19,7 @@
     "build:quiz-seed": "npx tsx scripts/build-quiz-seed.ts",
     "test:social": "tsx scripts/test-social.ts",
     "test:emails": "tsx scripts/test-emails.ts",
+    "test:email-titles": "tsx scripts/test-email-titles.ts",
     "test:referral-share": "tsx scripts/test-referral-share.ts",
     "build:collections-seed": "npx tsx scripts/build-collections-seed.ts",
     "test:painting": "npx tsx scripts/test-painting.ts",

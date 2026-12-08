@@ -48,7 +48,11 @@ async function selectIn(db: any, table: string, columns: string, column: string,
  * A custom line whose design cannot be found gets the theme-less fallback, never the line's generic title.
  */
 export async function loadDesignTitles(db: any, orders: any[]): Promise<Map<string, string>> {
-  const items = orders.flatMap(o => selfPrintItems(o));
+  return loadDesignTitlesForItems(db, orders.flatMap(o => selfPrintItems(o)));
+}
+
+/** The same lookup for any order lines (the order emails cover every line, not only the ones we print) */
+export async function loadDesignTitlesForItems(db: any, items: any[]): Promise<Map<string, string>> {
   const imageIds = Array.from(new Set(items.map(i => String(i.image_id || '')).filter(i => UUID.test(i))));
   const titles = new Map<string, string>();
   if (!imageIds.length) return titles;
