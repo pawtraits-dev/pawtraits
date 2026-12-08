@@ -6,6 +6,8 @@
  */
 
 import { PDFDocument, StandardFonts, rgb, PDFFont, PDFPage, PDFImage } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import { drawBrandMark, embedBrandFont } from '@/lib/pdf/brand-mark';
 import { selfPrintItems, describeOrderItem, itemTitle, itemRef, isSplitOrder } from './shared';
 import { qrMatrix } from '@/lib/qr/render';
 import { referralCopy } from '@/lib/referrals/text';
@@ -175,9 +177,11 @@ function drawReferralPanel(page: PDFPage, ref: SlipReferral, regular: PDFFont, b
 
 export async function generatePackingSlips(orders: any[], opts: PackingSlipOptions = {}): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
+  pdf.registerFontkit(fontkit);
   pdf.setTitle(orders.length === 1 ? `Packing slip ${orders[0].order_number}` : `Packing slips (${orders.length} orders)`);
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const brand = await embedBrandFont(pdf);   // Life Savers, not subset (as on the labels)
 
   // Thumbnails (one fetch per distinct image)
   const images = new Map<string, PDFImage | null>();
@@ -198,7 +202,7 @@ export async function generatePackingSlips(orders: any[], opts: PackingSlipOptio
   }));
 
   if (orders.length > 1) drawPickSummary(pdf, orders, regular, bold, opts.titles ?? null);
-  for (const order of orders) drawSlip(pdf, order, regular, bold, images, opts);
+  for (const order of orders) drawSlip(pdf, order, regular, bold, brand, images, opts);
   return pdf.save();
 }
 
@@ -247,7 +251,7 @@ function drawPickSummary(pdf: PDFDocument, orders: any[], regular: PDFFont, bold
   }
 }
 
-function drawSlip(pdf: PDFDocument, order: any, regular: PDFFont, bold: PDFFont, images: Map<string, PDFImage | null>, opts: PackingSlipOptions) {
+function drawSlip(pdf: PDFDocument, order: any, regular: PDFFont, bold: PDFFont, brand: PDFFont, images: Map<string, PDFImage | null>, opts: PackingSlipOptions) {
   const page = pdf.addPage([A4.w, A4.h]);
   const left = mm(15);
   const right = A4.w - mm(15);
@@ -275,7 +279,7 @@ function drawSlip(pdf: PDFDocument, order: any, regular: PDFFont, bold: PDFFont,
 
   // --- Header (top left) ------------------------------------------------------
   let y = A4.h - mm(22);
-  page.drawText('Pawtraits', { x: left, y, size: 22, font: bold, color: PURPLE });
+  drawBrandMark(page, 15, 13, 9, { brand, pageH: 297 });   // the logo paw and wordmark, 9 mm tall, in the space the text title had
   y -= mm(8);
   page.drawText('Packing slip', { x: left, y, size: 12, font: regular, color: GREY });
   y -= mm(12);

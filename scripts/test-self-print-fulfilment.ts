@@ -191,6 +191,16 @@ const t = async (name: string, fn: () => any) => { await fn(); n++; console.log(
     fs.writeFileSync(process.env.SLIP_OUT || '/tmp/packing-slips-test.pdf', bytes);
   });
 
+  await t('packing slips PDF: the header carries the brand mark (Life Savers embedded, not the plain title)', async () => {
+    const bytes = await generatePackingSlips([{ ...order('12'), order_items: [print('s1', '12')] }]);
+    const { PDFDocument, PDFName, PDFDict } = require('pdf-lib');
+    const doc = await PDFDocument.load(bytes);
+    const fontNames = doc.context.enumerateIndirectObjects()
+      .map(([, o]: any) => (o instanceof PDFDict ? o : o?.dict)?.get?.(PDFName.of('BaseFont'))?.toString() ?? '')
+      .filter(Boolean);
+    assert.ok(fontNames.some((n: string) => /LifeSavers/i.test(n)), `Life Savers is embedded (fonts: ${fontNames.join(', ')})`);
+  });
+
   await t('packing slips PDF: a supplied thumbnail is embedded; without one the grey box is used', async () => {
     const { PDFDocument, PDFName, PDFDict } = require('pdf-lib');
     const imageCount = async (bytes: Uint8Array) => {
