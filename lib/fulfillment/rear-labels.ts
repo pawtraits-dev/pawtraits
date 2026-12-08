@@ -1,6 +1,6 @@
 /**
  * Rear labels for customer prints (pure: no database, no network). One small label per unit we post,
- * stuck on the back of the print: which Pawtrait it is, the pet's name when known, and the customer's
+ * stuck on the back of the print: the print's name (bold), the pet's name when known (with a small paw), and the customer's
  * own referral QR ("Give 10%, get 10%"). Drawn by generatePrintLabels (lib/stock/print-labels.ts) on the
  * same CL2163 sheet (63.5 × 38.1 mm, 21 up, black ink) as the stall-stock labels.
  */
@@ -14,7 +14,7 @@ export interface RearLabelReferral { code: string; shareUrl: string }
 export interface RearLabelExtras {
   /** order_items.id → the customer's pet name (null/absent when unknown) */
   petNames?: Map<string, string | null> | null;
-  /** order_items.id → the pet's breed name (null/absent when unknown; the label then shows the title) */
+  /** Not used: the bold line is the print's name now. Kept so older callers still compile. */
   breeds?: Map<string, string | null> | null;
   /** order_items.id → resolved Cloudinary public id (null/absent when none) */
   publicIds?: Map<string, string | null> | null;
@@ -22,6 +22,8 @@ export interface RearLabelExtras {
 
 const SIZE_CODES = ['S', 'M', 'L', 'XL'];
 export const MAX_PET_NAME_CHARS = 24;
+/** Labels printed for every print unit we post: two copies, side by side on the sheet */
+export const REAR_LABEL_COPIES = 2;
 export const FALLBACK_CTA = 'Scan to put your own pet in a Pawtrait';
 
 function asObject(v: any): any {
@@ -77,8 +79,9 @@ export function buildRearLabels(
       const publicId = extras.publicIds?.get(item.id) ?? null;
       if (publicId) thumbKeys.set(publicId, publicId);
       const label: PrintLabel = {
-        title: itemTitle(item),
-        breed: extras.breeds?.get(item.id) ?? null,
+        title: itemTitle(item),   // drawn as the bold main line (breed stays empty, so the label shows the title)
+        breed: null,
+        paw: true,
         kicker: kickerFor(extras.petNames?.get(item.id)),
         sizeCode: sizeCodeOf(item),
         sizeText: sizeTextOf(item),
@@ -89,7 +92,7 @@ export function buildRearLabels(
         thumbnailKey: publicId,
       };
       const n = Math.max(1, Math.floor(Number(item.quantity) || 1));
-      for (let i = 0; i < n; i++) labels.push({ ...label });
+      for (let i = 0; i < n * REAR_LABEL_COPIES; i++) labels.push({ ...label });   // copies of a unit sit next to each other
     });
   }
   return { labels, thumbKeys };

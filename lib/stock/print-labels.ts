@@ -5,8 +5,8 @@
  * ink, for legibility. Everything is drawn at least 2.8 mm inside each label.
  *
  *   ┌───────────────────────────────────┐
- *   │ [thumb] PAWTRAITS        ┌──────┐ │   thumbnail and QR share a height (22.5 mm)
- *   │ [     ] Labrador         │  QR  │ │   breed (bold, up to 3 lines)
+ *   │ [thumb] PAWTRAITS        ┌──────┐ │   thumbnail and QR share a height (22.5 mm); rear labels add a paw before the kicker
+ *   │ [     ] Labrador         │  QR  │ │   breed (stall) or the print's name (rear), bold, up to 3 lines
  *   │ [     ] (M) 20×30 cm     └──────┘ │   size code in an outline, then the dimensions
  *   │ Scan to purchase, or Pawsonalise… │   call to action (stall: one line; rear: up to 2, ref at right)
  *   └───────────────────────────────────┘
@@ -50,8 +50,8 @@ export const CL2163: LabelSheetLayout = {
 };
 
 export interface PrintLabel {
-  title: string;           // no longer drawn; shown in the breed slot only when `breed` is empty
-  breed?: string | null;   // the breed name, drawn bold under the kicker
+  title: string;           // the print's name: drawn bold under the kicker when `breed` is empty (rear labels)
+  breed?: string | null;   // stall-stock labels: the breed name, drawn bold under the kicker
   sizeCode: string;        // S / M / L / XL; empty = no outlined box, the size text starts at the column's left
   sizeText: string;        // "20×30 cm"
   qrUrl: string;
@@ -60,6 +60,20 @@ export interface PrintLabel {
   ref?: string;            // item reference at the bottom right (e.g. "PW-1234-1")
   cta?: string;            // this label's call to action; overrides the sheet-wide one
   ctaMaxLines?: 1 | 2;     // 1 (default): one line, shrunk to fit, never wrapped; 2: rear labels
+  paw?: boolean;           // rear labels: a small vector paw just before the kicker
+}
+
+/** One address label for a posted parcel: lines[0] is the name (bold), the rest are address lines; the postcode is drawn bold on its own line, then the country (empty for the UK). */
+export interface AddressLabel {
+  lines: string[];
+  postcode: string;
+  country?: string;
+}
+
+export interface AddressLabelOptions {
+  layout?: LabelSheetLayout;
+  startPosition?: number;
+  showGuides?: boolean;
 }
 
 export interface LabelOptions {
@@ -107,24 +121,123 @@ export async function generatePrintLabels(labels: PrintLabel[], opts: LabelOptio
     try { thumbs.set(key, bytes[0] === 0x89 ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes)); } catch { /* label without thumbnail */ }
   }
 
+  placeOnSheet(pdf, layout, start, labels.length, (page, box, i) => {
+    const label = labels[i];
+    drawLabel(page, label, box,
+      { bold, semi, cta: label.cta ?? cta, guides: !!opts.showGuides, thumb: label.thumbnailKey ? thumbs.get(label.thumbnailKey) ?? null : null });
+  });
+  return pdf.save();
+}
+
+/** Walks the label slots from `start` (0-based), adding a page at each new sheet; an empty run still gives one blank page */
+function placeOnSheet(pdf: PDFDocument, layout: LabelSheetLayout, start: number, count: number, draw: (page: PDFPage, box: Box, i: number) => void) {
+  const perPage = layout.columns * layout.rows;
   let page: PDFPage | null = null;
-  labels.forEach((label, i) => {
-    const slot = start + i;
-    const pos = slot % perPage;
+  for (let i = 0; i < count; i++) {
+    const pos = (start + i) % perPage;
     if (!page || pos === 0) page = pdf.addPage([mm(layout.pageWidthMm), mm(layout.pageHeightMm)]);
     const col = pos % layout.columns, row = Math.floor(pos / layout.columns);
     const x = layout.marginLeftMm + col * (layout.labelWidthMm + layout.gapXMm);
     const yTop = layout.marginTopMm + row * (layout.labelHeightMm + layout.gapYMm);
-    drawLabel(page, label, { x, yTop, w: layout.labelWidthMm, h: layout.labelHeightMm, pageH: layout.pageHeightMm, r: layout.cornerRadiusMm },
-      { bold, semi, cta: label.cta ?? cta, guides: !!opts.showGuides, thumb: label.thumbnailKey ? thumbs.get(label.thumbnailKey) ?? null : null });
+    draw(page, { x, yTop, w: layout.labelWidthMm, h: layout.labelHeightMm, pageH: layout.pageHeightMm, r: layout.cornerRadiusMm }, i);
+  }
+  if (!count) pdf.addPage([mm(layout.pageWidthMm), mm(layout.pageHeightMm)]);
+}
+
+/** Address labels on the same sheet (CL2163, black ink): paw and PAWTRAITS, the name, the address, the postcode in bold. */
+export async function generateAddressLabels(labels: AddressLabel[], opts: AddressLabelOptions = {}): Promise<Uint8Array> {
+  const layout = opts.layout ?? CL2163;
+  const perPage = layout.columns * layout.rows;
+  const start = Math.min(Math.max(1, Math.floor(opts.startPosition ?? 1)), perPage) - 1;
+  const pdf = await PDFDocument.create();
+  pdf.registerFontkit(fontkit);
+  pdf.setTitle('Pawtraits address labels');
+  pdf.setCreator('Pawtraits admin');
+  const f = fonts();
+  const noLig = { features: { liga: false, dlig: false, clig: false, calt: false, rlig: false } } as any;
+  const bold = await pdf.embedFont(f.bold, { subset: true, ...noLig });
+  const semi = await pdf.embedFont(f.semi, { subset: true, ...noLig });
+  placeOnSheet(pdf, layout, start, labels.length, (page, box, i) => {
+    if (opts.showGuides) roundRect(page, box.x, box.yTop, box.w, box.h, box.r, box.pageH);
+    drawAddress(page, labels[i], box, bold, semi);
   });
-  if (!labels.length) pdf.addPage([mm(layout.pageWidthMm), mm(layout.pageHeightMm)]);
   return pdf.save();
 }
 
 interface Box { x: number; yTop: number; w: number; h: number; pageH: number; r: number }
 
 const cap = (f: PDFFont, s: number) => (f.heightAtSize(s, { descender: false }) / MM) * 0.82;
+
+/** Real capital-letter height in mm per point of font size (League Spartan caps are 0.7 em; `cap` above is a layout estimate that runs taller) */
+const capPerPt = (_f: PDFFont) => 0.7 / MM;
+
+/** A paw in vector shapes, black: four toes above one pad, inside a `size` mm square at (x, yTop) */
+function drawPaw(page: PDFPage, x: number, yTop: number, size: number, pageH: number) {
+  const ell = (cx: number, cy: number, rx: number, ry: number) =>
+    page.drawEllipse({ x: mm(x + cx * size), y: mm(pageH - (yTop + cy * size)), xScale: mm(rx * size), yScale: mm(ry * size), color: BLACK });
+  ell(0.13, 0.46, 0.1, 0.14);
+  ell(0.37, 0.2, 0.11, 0.16);
+  ell(0.63, 0.2, 0.11, 0.16);
+  ell(0.87, 0.46, 0.1, 0.14);
+  ell(0.5, 0.74, 0.28, 0.23);
+}
+
+/** Address label: paw + PAWTRAITS (2.2 mm caps), name bold (4 mm caps), lines (3.3 mm caps), postcode bold; shrunk in steps to fit inside the 2.8 mm inset */
+function drawAddress(page: PDFPage, label: AddressLabel, b: Box, bold: PDFFont, semi: PDFFont) {
+  const Y = (topMm: number) => mm(b.pageH - topMm);
+  const inset = 2.8, pawSize = 3.5;
+  const availW = b.w - 2 * inset, availH = b.h - 2 * inset;
+  const top = b.yTop + inset;
+  const lines = label.lines.map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const name = lines[0] ?? '';
+  const rest = lines.slice(1);
+  const postcode = (label.postcode ?? '').replace(/\s+/g, ' ').trim();
+  const country = (label.country ?? '').replace(/\s+/g, ' ').trim();
+
+  // Each block: text, font, cap height in mm at full size, maximum lines
+  type Block = { text: string; font: PDFFont; capMm: number; max: number };
+  const blocks: Block[] = [];
+  if (name) blocks.push({ text: name, font: bold, capMm: 4, max: 2 });
+  for (const l of rest) blocks.push({ text: l, font: semi, capMm: 3.3, max: 2 });
+  if (postcode) blocks.push({ text: postcode, font: bold, capMm: 3.3, max: 1 });
+  if (country) blocks.push({ text: country, font: semi, capMm: 3.3, max: 1 });
+
+  const layoutAt = (k: number) => {
+    const headCap = 2.2 * k, headGap = 1.6 * k;
+    const headH = Math.max(pawSize * k, headCap);
+    let h = headH + headGap;
+    const placed = blocks.map(bl => {
+      const size = (bl.capMm * k) / capPerPt(bl.font);
+      const wrapped = bl.max === 1 ? [bl.text] : wrap(bl.text, bl.font, size, mm(availW));
+      const ls = limitLines(wrapped, bl.max, bl.font, size, mm(availW));
+      const pitch = bl.capMm * k * 1.5;
+      const blockH = bl.capMm * k + (ls.length - 1) * pitch;
+      const gap = 1.1 * k;
+      h += blockH + gap;
+      return { bl, size, ls, pitch, blockH, gap, fits: ls.every(l => bl.font.widthOfTextAtSize(l, size) <= mm(availW) + 0.01) };
+    });
+    return { placed, headH, headGap, headCap, total: h - (placed.length ? placed[placed.length - 1].gap : 0), allFit: placed.every(p => p.fits) };
+  };
+  // Shrink in 5% steps until it fits (down to 45%); below that long lines are cut with an ellipsis
+  let k = 1, lay = layoutAt(k);
+  while ((lay.total > availH || !lay.allFit) && k > 0.45) { k -= 0.05; lay = layoutAt(k); }
+
+  // Header: paw, then PAWTRAITS
+  const ps = pawSize * k;
+  drawPaw(page, b.x + inset, top, ps, b.pageH);
+  const hs = lay.headCap / capPerPt(bold);
+  page.drawText('PAWTRAITS', { x: mm(b.x + inset + ps + 1.2), y: Y(top + (lay.headH + lay.headCap) / 2), size: hs, font: bold, color: BLACK });
+  let y = top + lay.headH + lay.headGap;
+  const bottomLimit = b.yTop + b.h - inset;
+  for (const p of lay.placed) {
+    p.ls.forEach((l, i) => {
+      const base = y + p.bl.capMm * k + i * p.pitch;
+      if (base > bottomLimit + 0.01) return;   // never below the inset
+      page.drawText(fit(l, p.bl.font, p.size, mm(availW)), { x: mm(b.x + inset), y: Y(base), size: p.size, font: p.bl.font, color: BLACK });
+    });
+    y += p.blockH + p.gap;
+  }
+}
 
 function roundRect(page: PDFPage, x: number, yTop: number, w: number, h: number, r: number, pageH: number) {
   if (r <= 0) {
@@ -164,12 +277,15 @@ function drawLabel(page: PDFPage, label: PrintLabel, b: Box, f: { bold: PDFFont;
   const mx = b.x + inset + (f.thumb ? tw + 2 : 0), mw = qx - 2 - mx;
   let y = top;
 
-  // Kicker: up to 2 lines, 6 pt down to 5
-  let ks = 6, kl = wrap((label.kicker ?? 'PAWTRAITS').toUpperCase(), f.bold, ks, mm(mw));
-  while (kl.length > 2 && ks > 5) { ks -= 0.25; kl = wrap((label.kicker ?? 'PAWTRAITS').toUpperCase(), f.bold, ks, mm(mw)); }
-  kl = limitLines(kl, 2, f.bold, ks, mm(mw));
-  kl.forEach((l, i) => page.drawText(l, { x: mm(mx), y: Y(y + cap(f.bold, ks) + i * ks * 0.4), size: ks, font: f.bold, color: BLACK }));
-  y += cap(f.bold, ks) + (kl.length - 1) * ks * 0.4 + 1.8;
+  // Kicker: up to 2 lines, 6 pt down to 5; rear labels start it with a small paw (2.6 mm), the text moves right to make room
+  const pawW = label.paw ? 2.6 + 1 : 0;
+  const kx = mx + pawW, kw = mw - pawW;
+  let ks = 6, kl = wrap((label.kicker ?? 'PAWTRAITS').toUpperCase(), f.bold, ks, mm(kw));
+  while (kl.length > 2 && ks > 5) { ks -= 0.25; kl = wrap((label.kicker ?? 'PAWTRAITS').toUpperCase(), f.bold, ks, mm(kw)); }
+  kl = limitLines(kl, 2, f.bold, ks, mm(kw));
+  if (label.paw) drawPaw(page, mx, y - 0.2, 2.6, b.pageH);
+  kl.forEach((l, i) => page.drawText(fit(l, f.bold, ks, mm(kw)), { x: mm(kx), y: Y(y + cap(f.bold, ks) + i * ks * 0.4), size: ks, font: f.bold, color: BLACK }));
+  y += Math.max(cap(f.bold, ks) + (kl.length - 1) * ks * 0.4, label.paw ? 2.4 : 0) + 1.8;
 
   // Breed (the title when there is none): as big as fits on up to 3 lines, 10 pt down to 6.5
   const breed = (label.breed ?? '').trim() || label.title;
