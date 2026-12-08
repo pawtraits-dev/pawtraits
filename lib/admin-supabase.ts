@@ -850,6 +850,11 @@ export class AdminSupabaseService {
     return `/api/admin/orders/fulfilment/packing-slips?ids=${orderIds.map(encodeURIComponent).join(',')}`;
   }
 
+  /** URL of the combined labels PDF (one row per print: address label, then two rear labels; `startRow` is the first row on the sheet, 1–7). */
+  getCombinedLabelsUrl(orderIds: string[], startRow = 1): string {
+    return `/api/admin/orders/fulfilment/combined-labels?ids=${orderIds.map(encodeURIComponent).join(',')}&startRow=${Math.min(7, Math.max(1, Math.floor(startRow) || 1))}`;
+  }
+
   /** URL of the rear labels PDF (A4, 21 per sheet; `start` is the first label position, 1–21, to finish a part-used sheet). */
   getRearLabelsUrl(orderIds: string[], start = 1): string {
     return `/api/admin/orders/fulfilment/rear-labels?ids=${orderIds.map(encodeURIComponent).join(',')}&start=${Math.min(21, Math.max(1, Math.floor(start) || 1))}`;

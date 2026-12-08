@@ -68,6 +68,7 @@ export default function FulfilmentQueue() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [rearStart, setRearStart] = useState(1);
+  const [combinedStartRow, setCombinedStartRow] = useState(1);
   const [checking, setChecking] = useState<string | null>(null);
   const checkTracking = async (id: string) => {
     setChecking(id);
@@ -256,6 +257,17 @@ export default function FulfilmentQueue() {
                   <input type="checkbox" className="h-4 w-4 accent-purple-600" checked={allSelected}
                     onChange={() => setSelected(allSelected ? new Set() : new Set(visible.map(o => o.id)))} />
                   {selectedIds.length ? `${selectedIds.length} selected` : 'Select all'}
+                </label>
+                <Button size="sm" variant="outline" disabled={!selectedIds.length}
+                  onClick={() => window.open(adminService.getCombinedLabelsUrl(selectedIds, combinedStartRow), '_blank')}>
+                  <Printer className="w-4 h-4 mr-1.5" />Labels
+                </Button>
+                <label className="flex items-center gap-1 text-xs text-gray-600">
+                  Start at row
+                  <select className="h-8 rounded-md border border-gray-300 bg-white px-1 text-sm" value={combinedStartRow}
+                    onChange={e => setCombinedStartRow(Number(e.target.value))} aria-label="Start at row">
+                    {Array.from({ length: 7 }, (_, n) => n + 1).map(n => <option key={n} value={n}>{n}</option>)}
+                  </select>
                 </label>
                 <Button size="sm" variant="outline" disabled={!selectedIds.length}
                   onClick={() => window.open(adminService.getRearLabelsUrl(selectedIds, rearStart), '_blank')}>

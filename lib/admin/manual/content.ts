@@ -156,7 +156,7 @@ export const ROUTINES: Routine[] = [
           'Tick the orders you are packing now (or **Select all**).',
           'Press **Packing slips**. A PDF opens in a new tab. With several orders it starts with a pick list.',
           'Print the PDF, pack each order with its slip, and read any amber "Note:" on the order.',
-          'Press **Rear labels** to print two small labels for the back of each Pawtrait, side by side, on a sheet of 21 stickers. Use **Start at** to carry on with a part-used sheet. Press **Address labels** to print one label per order for the parcel itself, on the same sheets and with the same **Start at**.',
+          'Press **Labels** to print one row of stickers for each Pawtrait: the address label for the parcel, then two small labels for the back of the Pawtrait. An order with several Pawtraits gets a row each, so spare address labels can be ignored. Use **Start at row** (1 to 7) to carry on with a part-used sheet. To print only one kind, or to carry on part-way along a row, press **Address labels** or **Rear labels** instead, and use **Start at** (1 to 21).',
           'Press **Mark packed** (or **Packed** on a single order).',
         ],
         link: P.orders,

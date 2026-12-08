@@ -129,6 +129,52 @@ export async function generatePrintLabels(labels: PrintLabel[], opts: LabelOptio
   return pdf.save();
 }
 
+/** One row of the combined sheet: the parcel's address label, then two copies of one print's rear label */
+export interface CombinedLabelRow {
+  address: AddressLabel;
+  rear: PrintLabel;
+}
+
+export interface CombinedLabelOptions {
+  layout?: LabelSheetLayout;
+  startRow?: number;       // 1-based row on the first sheet (1–7); later sheets start at row 1
+  showGuides?: boolean;
+  thumbnails?: Map<string, Uint8Array>;
+}
+
+/**
+ * Combined sheet (CL2163): every row starts in column 1 with the address label, then the print's rear label twice.
+ * Each label is drawn by the same functions as on the separate address and rear sheets.
+ */
+export async function generateCombinedLabels(rows: CombinedLabelRow[], opts: CombinedLabelOptions = {}): Promise<Uint8Array> {
+  const layout = opts.layout ?? CL2163;
+  const startRow = Math.min(Math.max(1, Math.floor(opts.startRow ?? 1)), layout.rows) - 1;
+  const pdf = await PDFDocument.create();
+  pdf.registerFontkit(fontkit);
+  pdf.setTitle('Pawtraits labels');
+  pdf.setCreator('Pawtraits admin');
+  const f = fonts();
+  const noLig = { features: { liga: false, dlig: false, clig: false, calt: false, rlig: false } } as any;
+  const bold = await pdf.embedFont(f.bold, { subset: true, ...noLig });
+  const semi = await pdf.embedFont(f.semi, { subset: true, ...noLig });
+  const thumbs = new Map<string, PDFImage>();
+  for (const [key, bytes] of Array.from(opts.thumbnails?.entries() ?? [])) {
+    try { thumbs.set(key, bytes[0] === 0x89 ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes)); } catch { /* label without thumbnail */ }
+  }
+  // Slots run along each row: column 1 is the address, columns 2 and 3 the rear label (this needs 3 columns)
+  placeOnSheet(pdf, layout, startRow * layout.columns, rows.length * layout.columns, (page, box, i) => {
+    const row = rows[Math.floor(i / layout.columns)];
+    if (i % layout.columns === 0) {
+      if (opts.showGuides) roundRect(page, box.x, box.yTop, box.w, box.h, box.r, box.pageH);
+      drawAddress(page, row.address, box, bold, semi);
+    } else {
+      drawLabel(page, row.rear, box,
+        { bold, semi, cta: row.rear.cta ?? STALL_CTA, guides: !!opts.showGuides, thumb: row.rear.thumbnailKey ? thumbs.get(row.rear.thumbnailKey) ?? null : null });
+    }
+  });
+  return pdf.save();
+}
+
 /** Walks the label slots from `start` (0-based), adding a page at each new sheet; an empty run still gives one blank page */
 function placeOnSheet(pdf: PDFDocument, layout: LabelSheetLayout, start: number, count: number, draw: (page: PDFPage, box: Box, i: number) => void) {
   const perPage = layout.columns * layout.rows;
