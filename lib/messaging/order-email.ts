@@ -37,9 +37,10 @@ export function describeItem(item: any, opts: { giftEligible: boolean }): string
 
 export interface OrderEmailItem { title: string; description: string; quantity: number; multiple: boolean; price: string }
 
-export function emailItems(orderItems: any[], giftEligible: boolean): OrderEmailItem[] {
+/** `titles` (order_items.id → display title, see email-titles.ts) replaces the stored title for customised lines; without it titles are the stored ones */
+export function emailItems(orderItems: any[], giftEligible: boolean, titles?: Map<string, string> | null): OrderEmailItem[] {
   return (orderItems ?? []).map(i => ({
-    title: i.image_title || 'Pawtrait',
+    title: titles?.get(i.id) || i.image_title || 'Pawtrait',
     description: describeItem(i, { giftEligible }),
     quantity: i.quantity ?? 1,
     multiple: (i.quantity ?? 1) > 1,
@@ -48,9 +49,9 @@ export function emailItems(orderItems: any[], giftEligible: boolean): OrderEmail
 }
 
 /** First line's portrait (watermarked preview for customised ones), for the top of the email */
-export function heroImage(orderItems: any[]): { url: string | null; alt: string } {
+export function heroImage(orderItems: any[], titles?: Map<string, string> | null): { url: string | null; alt: string } {
   const first = (orderItems ?? []).find(i => i.image_url && /^https:\/\//.test(i.image_url));
-  return { url: first?.image_url ?? null, alt: first?.image_title || 'Your Pawtrait' };
+  return { url: first?.image_url ?? null, alt: titles?.get(first?.id) || first?.image_title || 'Your Pawtrait' };
 }
 
 export function deliveryFor(country: string | null | undefined): { service: string | null; days: string | null } {
