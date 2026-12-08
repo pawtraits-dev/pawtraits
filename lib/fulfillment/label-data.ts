@@ -41,17 +41,23 @@ export async function loadRearExtras(db: any, orders: any[]): Promise<{ petNames
     const { data: custom } = await db.from('customer_custom_images').select('id, pet_name').in('id', uuidIds);
     for (const c of custom ?? []) petById.set(c.id, c.pet_name ?? null);
   }
+  const publicIds = await loadPublicIds(db, orders);
+  const petNames = new Map<string, string | null>();
+  for (const i of items) petNames.set(i.id, petById.get(String(i.image_id)) ?? null);
+  return { petNames, publicIds };
+}
+
+/** order_items.id → the Cloudinary public id of the line's picture (null when none), for the lines we post */
+export async function loadPublicIds(db: any, orders: any[]): Promise<Map<string, string | null>> {
+  const items = orders.flatMap(o => selfPrintItems(o));
+  const imageIds = Array.from(new Set(items.map(i => String(i.image_id || '')).filter(Boolean)));
   const publicById = new Map<string, string | null>();
   await Promise.all(imageIds.map(async id => {
     try { publicById.set(id, (await resolveOrderImage(db, id))?.cloudinaryPublicId ?? null); } catch { publicById.set(id, null); }
   }));
-  const petNames = new Map<string, string | null>();
   const publicIds = new Map<string, string | null>();
-  for (const i of items) {
-    petNames.set(i.id, petById.get(String(i.image_id)) ?? null);
-    publicIds.set(i.id, publicById.get(String(i.image_id)) ?? null);
-  }
-  return { petNames, publicIds };
+  for (const i of items) publicIds.set(i.id, publicById.get(String(i.image_id)) ?? null);
+  return publicIds;
 }
 
 async function thumbnail(publicId: string): Promise<Uint8Array | null> {
@@ -66,4 +72,15 @@ export async function fetchThumbnails(thumbKeys: Map<string, string>): Promise<M
   const thumbnails = new Map<string, Uint8Array>();
   await Promise.all(Array.from(thumbKeys.entries()).map(async ([key, publicId]) => { const b = await thumbnail(publicId); if (b) thumbnails.set(key, b); }));
   return thumbnails;
+}
+
+/** order_items.id → picture bytes for the lines we post: one fetch per distinct public id; lines with no picture are left out */
+export async function loadItemThumbnails(db: any, orders: any[]): Promise<Map<string, Uint8Array>> {
+  const publicIds = await loadPublicIds(db, orders);
+  const keys = new Map<string, string>();
+  publicIds.forEach(pid => { if (pid) keys.set(pid, pid); });
+  const byPublicId = await fetchThumbnails(keys);
+  const out = new Map<string, Uint8Array>();
+  publicIds.forEach((pid, itemId) => { const b = pid ? byPublicId.get(pid) : null; if (b) out.set(itemId, b); });
+  return out;
 }

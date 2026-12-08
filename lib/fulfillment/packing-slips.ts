@@ -111,6 +111,8 @@ export interface PackingSlipOptions {
   referrals?: Map<string, SlipReferral> | null;
   /** The referral percentages for the panel's wording (admin settings); the defaults when omitted */
   referralRates?: ReferralRates | null;
+  /** order_items.id → picture bytes (jpg or png). Used first for each line's thumbnail; a line without one falls back to its image_url, then a grey box. */
+  thumbnails?: Map<string, Uint8Array> | null;
 }
 
 /** Break text into lines no wider than maxWidth (words are never split; an over-long word gets its own line) */
@@ -178,7 +180,12 @@ export async function generatePackingSlips(orders: any[], opts: PackingSlipOptio
   // Thumbnails (one fetch per distinct image)
   const images = new Map<string, PDFImage | null>();
   const urls = new Set<string>();
-  for (const o of orders) for (const i of selfPrintItems(o)) { const u = thumbUrl(i.image_url); if (u) urls.add(u); }
+  const embed = async (bytes: Uint8Array) => (bytes[0] === 0x89 && bytes[1] === 0x50 ? pdf.embedPng(bytes) : pdf.embedJpg(bytes));
+  // Supplied pictures first (keyed by line id); only lines without one use their image_url
+  for (const [id, bytes] of Array.from(opts.thumbnails?.entries() ?? [])) {
+    try { images.set(`item:${id}`, await embed(bytes)); } catch { /* falls back to image_url, then the grey box */ }
+  }
+  for (const o of orders) for (const i of selfPrintItems(o)) { if (images.get(`item:${i.id}`)) continue; const u = thumbUrl(i.image_url); if (u) urls.add(u); }
   await Promise.all(Array.from(urls).map(async u => {
     const bytes = await fetchImage(u);
     if (!bytes) return images.set(u, null);
@@ -302,7 +309,7 @@ function drawSlip(pdf: PDFDocument, order: any, regular: PDFFont, bold: PDFFont,
   items.forEach((item, idx) => {
     if (y - rowH < itemsFloor) return; // keep space for the footer; very large orders continue on the pick list
     const top = y;
-    const img = images.get(thumbUrl(item.image_url) || '');
+    const img = images.get(`item:${item.id}`) ?? images.get(thumbUrl(item.image_url) || '');
     const box = mm(28);
     if (img) {
       const scale = Math.min(box / img.width, box / img.height);
