@@ -35,6 +35,8 @@ export class GeminiVariationService {
   usage: UsageContext = { feature: 'admin-variation' };
   /** Output size ('1K' | '2K' | '4K'); undefined = GEMINI_IMAGE_SIZES.preview (2K) */
   imageSize?: string;
+  /** Image model for a trial (admin picks it from GEMINI_TRIAL_MODELS); undefined = GEMINI_IMAGE_MODELS.pro, the live model */
+  model?: string;
 
   constructor(apiKey?: string) {
     const key = apiKey || process.env.GEMINI_API_KEY;
@@ -74,7 +76,7 @@ export class GeminiVariationService {
 
         const response = await generateWithUsage(this.ai, this.usage, {
           config: geminiImageConfig((this.ratioFromPrompt(originalPrompt)) || ratioOfImage(originalImageData), this.imageSize), // reference shape (1:1, 2:3, 3:2, 2:1); 2K unless imageSize is set
-          model: GEMINI_IMAGE_MODELS.pro,
+          model: this.model || GEMINI_IMAGE_MODELS.pro,
           contents: prompt,
         });
 
@@ -134,7 +136,7 @@ export class GeminiVariationService {
 
         const response = await generateWithUsage(this.ai, this.usage, {
           config: geminiImageConfig((originalFormat?.aspect_ratio || this.ratioFromPrompt(originalPrompt)) || ratioOfImage(originalImageData), this.imageSize), // reference shape (1:1, 2:3, 3:2, 2:1); 2K unless imageSize is set
-          model: GEMINI_IMAGE_MODELS.pro,
+          model: this.model || GEMINI_IMAGE_MODELS.pro,
           contents: prompt,
         });
 
@@ -200,7 +202,7 @@ export class GeminiVariationService {
 
         const response = await generateWithUsage(this.ai, this.usage, {
           config: geminiImageConfig((originalFormat?.aspect_ratio || this.ratioFromPrompt(originalPrompt)) || ratioOfImage(originalImageData), this.imageSize), // reference shape (1:1, 2:3, 3:2, 2:1); 2K unless imageSize is set
-          model: GEMINI_IMAGE_MODELS.pro,
+          model: this.model || GEMINI_IMAGE_MODELS.pro,
           contents: prompt,
         });
 
@@ -271,7 +273,7 @@ export class GeminiVariationService {
 
         const response = await generateWithUsage(this.ai, this.usage, {
           config: geminiImageConfig((format.aspect_ratio) || ratioOfImage(originalImageData), this.imageSize), // reference shape (1:1, 2:3, 3:2, 2:1); 2K unless imageSize is set
-          model: GEMINI_IMAGE_MODELS.pro,
+          model: this.model || GEMINI_IMAGE_MODELS.pro,
           contents: prompt,
         });
 
@@ -360,7 +362,7 @@ export class GeminiVariationService {
       const geminiCallStart = Date.now();
       const response = await generateWithUsage(this.ai, this.usage, {
         config: geminiImageConfig((format?.aspect_ratio) || ratioOfImage(originalImageData), this.imageSize), // reference shape (1:1, 2:3, 3:2, 2:1); 2K unless imageSize is set
-        model: GEMINI_IMAGE_MODELS.pro,
+        model: this.model || GEMINI_IMAGE_MODELS.pro,
         contents: prompt,
       });
       const geminiCallEnd = Date.now();
@@ -705,7 +707,7 @@ Ensure the ${primaryAnimal.coat.coat_name} coloring is consistent across ALL bod
       const geminiCallStart = Date.now();
       const response = await generateWithUsage(this.ai, this.usage, {
         config: geminiImageConfig((originalFormat?.aspect_ratio || this.ratioFromPrompt(originalPrompt)) || ratioOfImage(originalImageData), this.imageSize), // reference shape (1:1, 2:3, 3:2, 2:1); 2K unless imageSize is set
-        model: GEMINI_IMAGE_MODELS.pro,
+        model: this.model || GEMINI_IMAGE_MODELS.pro,
         contents: prompt,
       });
       const geminiCallEnd = Date.now();

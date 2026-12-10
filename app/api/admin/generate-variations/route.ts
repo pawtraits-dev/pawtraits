@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { GeminiVariationService } from '@/lib/gemini-variation-service';
 import { requireAdmin } from '@/lib/qr/server';
-import { GEMINI_IMAGE_SIZES } from '@/lib/gemini-models';
+import { GEMINI_IMAGE_MODELS, GEMINI_IMAGE_SIZES, isTrialModel } from '@/lib/gemini-models';
 import { variationKey } from '@/lib/variations/combos';
 import { loadCatalogImageBase64, uploadVariationPreview } from '@/lib/catalog/variation-previews';
 
@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
     });
 
     const body = await request.json();
-    const { originalImageId, originalPrompt, currentBreed, currentCoat, currentTheme, currentStyle, currentFormat, targetAge, variationConfig, includeImageData, imageSize } = body;
+    const { originalImageId, originalPrompt, currentBreed, currentCoat, currentTheme, currentStyle, currentFormat, targetAge, variationConfig, includeImageData, imageSize, model } = body;
     let { originalImageData } = body;
 
     // Preferred: send the design's id and the server loads the image (keeps the request small)
@@ -70,6 +70,8 @@ export async function POST(request: NextRequest) {
     const geminiService = new GeminiVariationService();
     geminiService.usage = { feature: 'admin-variation', imageId: originalImageId || null };
     if (['1K', '2K', '4K'].includes(imageSize)) geminiService.imageSize = imageSize;
+    // Only a model on the trial list is accepted; anything else leaves the live model in place
+    if (isTrialModel(model)) geminiService.model = model;
     const results = [];
 
     // Load data for variations directly from database
@@ -414,6 +416,7 @@ export async function POST(request: NextRequest) {
       theme_id: currentTheme,
       style_id: currentStyle,
       image_size: geminiService.imageSize || GEMINI_IMAGE_SIZES.preview,
+      model: geminiService.model || GEMINI_IMAGE_MODELS.pro, // shown on the preview only; not a saved column
       // Which reference and combination this came from, so saved batches can skip it later
       variation_of: originalImageId || null,
       variation_key: variationKey({

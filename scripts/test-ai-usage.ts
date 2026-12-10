@@ -22,6 +22,13 @@ ok('2.1: 4K image $0.1134', near(img4k.total, 0.1134));
 ok('2.1: 4K batch half', near(costOf('gemini-nano-banana-2.1', { inputTokens: 0, outputTextTokens: 0, thinkingTokens: 0, outputImageTokens: 3780 }, true)!.total, 0.0567));
 const full = costOf('gemini-nano-banana-2.1', { inputTokens: 2600, outputTextTokens: 20, thinkingTokens: 1000, outputImageTokens: 1680 })!;
 ok('2.1: parts add up', near(full.input, 0.0039) && near(full.thinking, 0.0075) && near(full.outputImage, 0.0504) && near(full.outputText, 0.00015) && near(full.total, 0.06195));
+// Nano Banana 3 (added 2026-12-10)
+ok('price: nb3 exact', priceFor('gemini-nano-banana-3')?.label === 'Nano Banana 3');
+ok('price: 2.1 still 2.1', priceFor('gemini-nano-banana-2.1')?.label === 'Nano Banana 2.1');
+const nb3 = (outputImageTokens: number, batch = false) => costOf('gemini-nano-banana-3', { inputTokens: 0, outputTextTokens: 0, thinkingTokens: 0, outputImageTokens }, batch)!.total;
+ok('nb3: 2K image $0.0504', Math.abs(nb3(priceFor('gemini-nano-banana-3')!.imageTokens!['2K']) - 0.0504) < 1e-4);
+ok('nb3: 8K image $0.3402', Math.abs(nb3(priceFor('gemini-nano-banana-3')!.imageTokens!['8K']) - 0.3402) < 1e-4);
+ok('nb3: batch is half', near(nb3(1680, true), nb3(1680) / 2));
 ok('pro: 2K image $0.1344', near(costOf('gemini-3-pro-image', { inputTokens: 0, outputTextTokens: 0, thinkingTokens: 0, outputImageTokens: 1120 })!.total, 0.1344));
 const haiku = costOf('claude-haiku-4-5-20251001', { inputTokens: 1500, cachedInputTokens: 500, cacheWriteTokens: 0, outputTextTokens: 200, thinkingTokens: 0, outputImageTokens: 0 })!;
 ok('haiku: cache reads at 10%', near(haiku.input, (1000 * 1 + 500 * 0.1) / 1e6) && near(haiku.outputText, 0.001));

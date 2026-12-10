@@ -10,6 +10,8 @@
  *   flash → Nano Banana 2.1   (gemini-nano-banana-2.1)     fast, production-scale (mugs)
  *   lite  → Nano Banana 2 Lite (gemini-3.1-flash-lite-image) cheapest/fastest, 1K only
  *
+ * Nano Banana 3 (gemini-nano-banana-3) is on trial in admin only (GEMINI_TRIAL_MODELS), not live.
+ *
  * Nano Banana 2.1 (stable, Oct 2026) halves the per-image price of Nano Banana 2, but input
  * and thinking tokens cost more, so keep prompts and reference images lean.
  */
@@ -20,6 +22,17 @@ export const GEMINI_IMAGE_MODELS = {
   flash: process.env.GEMINI_IMAGE_MODEL_FLASH || 'gemini-nano-banana-2.1',
   lite: process.env.GEMINI_IMAGE_MODEL_LITE || 'gemini-3.1-flash-lite-image',
 } as const;
+
+/** Image models admin may choose for trials. The first is the live default. */
+export const GEMINI_TRIAL_MODELS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: GEMINI_IMAGE_MODELS.pro, label: 'Nano Banana 2.1 (live)' },
+  { id: 'gemini-nano-banana-3', label: 'Nano Banana 3 (trial)' },
+].filter((m, i, all) => all.findIndex((o) => o.id === m.id) === i);
+
+/** True only for an id in GEMINI_TRIAL_MODELS (use to allow-list a model sent from the browser) */
+export function isTrialModel(id: unknown): id is string {
+  return typeof id === 'string' && GEMINI_TRIAL_MODELS.some((m) => m.id === id);
+}
 
 export type GeminiImageTier = keyof typeof GEMINI_IMAGE_MODELS;
 
