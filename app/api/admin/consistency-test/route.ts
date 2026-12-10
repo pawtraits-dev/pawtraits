@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { v2 as cloudinary } from 'cloudinary';
 import { requireAdmin, serviceClient } from '@/lib/qr/server';
 import { buildPaintingPrompt, buildLikenessExperimentPrompt, paintingRequest, imageFrom, CUSTOMER_PREVIEW_SIZE, parsePaintingPromptVersion, sniffImageType, type LikenessExperimentKind } from '@/lib/customise/painting';
@@ -23,14 +23,20 @@ export const maxDuration = 300;
  */
 const FOLDER = 'pawtraits/consistency-tests';
 const LIVE_MODEL = 'gemini-nano-banana-2.1';
+const NB3_MODEL = 'gemini-nano-banana-3'; // on trial, not live (lib/gemini-models.ts GEMINI_TRIAL_MODELS)
 const OLD_MODEL = 'gemini-3-pro-image';
 
 type DesignImage = 'live' | 'clean' | 'empty' | 'original';
 type PromptKind = 'live' | 'focused' | 'classic' | 'crop' | 'crop-no-words' | 'empty' | 'empty-no-words' | 'empty-pose' | 'empty-pose-no-words';
-/** photo: what the pet image is ('crop' = cropped close to the pet); guide: a blurred pose guide goes between the design and the photo */
-type Variant = { label: string; model: string; design: DesignImage; prompt: PromptKind; photo?: 'full' | 'crop'; guide?: boolean };
+/** photo: what the pet image is ('crop' = cropped close to the pet); guide: a blurred pose guide goes between the design and the photo; thinking: Gemini thinking level (unset = the model's default) */
+type Variant = { label: string; model: string; design: DesignImage; prompt: PromptKind; photo?: 'full' | 'crop'; guide?: boolean; thinking?: 'minimal' | 'medium' | 'high' };
+/** The SDK's enum (its wire values are upper case) for each level we offer */
+const THINKING_LEVELS = { minimal: ThinkingLevel.MINIMAL, medium: ThinkingLevel.MEDIUM, high: ThinkingLevel.HIGH } as const;
 const VARIANTS: Record<string, Variant> = {
   live: { label: 'As live now', model: LIVE_MODEL, design: 'live', prompt: 'live' },
+  nb3: { label: 'Nano Banana 3, as live', model: NB3_MODEL, design: 'live', prompt: 'live' },
+  'nb3-minimal': { label: 'Nano Banana 3, as live, minimal thinking', model: NB3_MODEL, design: 'live', prompt: 'live', thinking: 'minimal' },
+  'live-minimal': { label: 'As live now, minimal thinking', model: LIVE_MODEL, design: 'live', prompt: 'live', thinking: 'minimal' },
   classic: { label: 'Classic prompt (before 3 Dec 2026)', model: LIVE_MODEL, design: 'live', prompt: 'classic' },
   clean: { label: 'Clean design image', model: LIVE_MODEL, design: 'clean', prompt: 'live' },
   'clean-focused': { label: 'Clean design + focused prompt', model: LIVE_MODEL, design: 'clean', prompt: 'focused' },
@@ -47,6 +53,8 @@ const VARIANTS: Record<string, Variant> = {
 };
 /** "As live now" when customers get the likeness version: the design's original upload, the pet cropped close, the crop prompt with the written description */
 const LIVE_LIKENESS: Variant = { ...VARIANTS.live, design: 'original', prompt: 'crop', photo: 'crop' };
+/** Set-ups that are "as live" apart from the model and thinking level: they follow the live prompt version the same way */
+const AS_LIVE_KEYS = new Set(['live', 'nb3', 'nb3-minimal', 'live-minimal']);
 const EXPERIMENT_KIND: Partial<Record<PromptKind, { kind: LikenessExperimentKind; words: boolean }>> = {
   crop: { kind: 'crop', words: true }, 'crop-no-words': { kind: 'crop', words: false },
   empty: { kind: 'empty-scene', words: true }, 'empty-no-words': { kind: 'empty-scene', words: false },
@@ -155,7 +163,11 @@ export async function POST(request: NextRequest) {
   if (keys.length * repeats > MAX_CALLS) return NextResponse.json({ error: `At most ${MAX_CALLS} paintings per test` }, { status: 400 });
   // "As live now" is exactly what customers get: the setting decides (likeness: original upload + pet cropped close)
   const promptVersion = await getSetting('painting_prompt_version').then(parsePaintingPromptVersion, () => 'likeness' as const);
-  const variantOf = (k: string): Variant => (k === 'live' && promptVersion === 'likeness' ? LIVE_LIKENESS : VARIANTS[k]);
+  const variantOf = (k: string): Variant => {
+    const v = VARIANTS[k];
+    // Only the design / prompt / photo come from the live version; each set-up keeps its own label, model and thinking level
+    return AS_LIVE_KEYS.has(k) && promptVersion === 'likeness' ? { ...v, design: LIVE_LIKENESS.design, prompt: LIVE_LIKENESS.prompt, photo: LIVE_LIKENESS.photo } : v;
+  };
   const cloudPrefix = `https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/image/upload/`;
   if (!(photo && typeof photo === 'object') && !petUrlIn.startsWith(cloudPrefix)) return NextResponse.json({ error: 'Add a pet photo or pick one from a recent customisation' }, { status: 400 });
 
@@ -251,7 +263,7 @@ export async function POST(request: NextRequest) {
     for (const [pk, e] of Object.entries(EXPERIMENT_KIND) as [PromptKind, { kind: LikenessExperimentKind; words: boolean }][]) {
       prompts[pk] = buildLikenessExperimentPrompt(e.kind, { variationPromptTemplate: base.variationPromptTemplate, aspectRatio, designBreedName: base.designBreedName, likeness, withDescription: e.words, poseWords });
     }
-    const extras = (v: Variant) => (EXPERIMENT_KIND[v.prompt] ? { cropUrl, guideUrl: v.guide ? guideUrl : null, likeness } : {});
+    const extras = (v: Variant) => ({ ...(EXPERIMENT_KIND[v.prompt] ? { cropUrl, guideUrl: v.guide ? guideUrl : null, likeness } : {}), ...(v.thinking ? { thinking: v.thinking } : {}) });
 
     const jobs = keys.flatMap((key) => Array.from({ length: repeats }, (_, r) => async () => {
       const v = variantOf(key);
@@ -264,9 +276,12 @@ export async function POST(request: NextRequest) {
             pets = [guideB64, cropB64]; mimes = ['image/jpeg', cropMime];
           } else { pets = [cropB64]; mimes = [cropMime]; }
         }
+        const painting = paintingRequest({ prompt: (AS_LIVE_KEYS.has(key) && !cropped ? prompts.live : prompts[v.prompt])!, catalogImageData: designB64[v.design], petImageData: pets, aspectRatio, imageSize: CUSTOMER_PREVIEW_SIZE, petMimeTypes: mimes, catalogMimeType: sniffImageType(Buffer.from(designB64[v.design], 'base64')) });
         const req = {
-          ...paintingRequest({ prompt: (key === 'live' && !cropped ? prompts.live : prompts[v.prompt])!, catalogImageData: designB64[v.design], petImageData: pets, aspectRatio, imageSize: CUSTOMER_PREVIEW_SIZE, petMimeTypes: mimes, catalogMimeType: sniffImageType(Buffer.from(designB64[v.design], 'base64')) }),
+          ...painting,
           model: v.model,
+          // Thinking level is merged into the config (imageConfig stays); unset = request unchanged
+          ...(v.thinking ? { config: { ...painting.config, thinkingConfig: { thinkingLevel: THINKING_LEVELS[v.thinking] } } } : {}),
         };
         const response = await generateWithUsage(ai, { feature: 'consistency-test', imageId: d.id, meta: { testId, variant: key, repeat: r + 1, petUrl, designUrl: designUrls[v.design], ...(v.design === 'original' ? { originalId } : {}), aspectRatio: aspectRatio ?? null, ...extras(v) } }, req);
         const seconds = Math.round((Date.now() - started) / 100) / 10;

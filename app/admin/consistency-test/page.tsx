@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import { ScanSearch, Upload, Wand2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ReferencePicker, type Ref } from '@/components/admin/VariationRunDialog';
+import { blindOrder } from '@/lib/admin/blind-order';
 
-type Variant = { key: string; label: string; model: string; design: 'live' | 'clean' | 'empty' | 'original'; prompt: string; photo?: 'full' | 'crop'; guide?: boolean };
+type Variant = { key: string; label: string; model: string; design: 'live' | 'clean' | 'empty' | 'original'; prompt: string; photo?: 'full' | 'crop'; guide?: boolean; thinking?: 'minimal' | 'medium' | 'high' };
 type Result = { variant: string; repeat: number; ok: boolean; seconds: number; url?: string; thinking?: number; input?: number; costUsd?: number | null; error?: string };
 type Test = {
   testId: string; at: string; size: string; petUrl: string | null;
@@ -21,7 +22,7 @@ const PROMPT_LABEL: Record<string, string> = {
   live: 'Live prompt', classic: 'Classic prompt', focused: 'Focused prompt', crop: 'Likeness + crop prompt', 'crop-no-words': 'Crop, no description prompt',
   empty: 'Empty scene prompt', 'empty-no-words': 'Empty scene, no description prompt', 'empty-pose': 'Empty scene + pose guide prompt', 'empty-pose-no-words': 'Empty scene + pose guide, no description prompt',
 };
-const setupNote = (v: Variant) => `${v.model} · ${DESIGN_NOTE[v.design] ?? v.design}${v.guide ? ' + blurred pose guide' : ''}${v.photo === 'crop' ? ' + pet cropped close' : ''} · ${v.prompt} prompt`;
+const setupNote = (v: Variant) => `${v.model}${v.thinking ? ` (${v.thinking} thinking)` : ''} · ${DESIGN_NOTE[v.design] ?? v.design}${v.guide ? ' + blurred pose guide' : ''}${v.photo === 'crop' ? ' + pet cropped close' : ''} · ${v.prompt} prompt`;
 
 /** What Haiku wrote about the pet (the words the painter was told), as a plain list */
 function LikenessBox({ t }: { t: Test }) {
@@ -80,15 +81,23 @@ function Thumb({ url, label, sub }: { url?: string; label?: string; sub?: string
   );
 }
 
-function TestResults({ t }: { t: Test }) {
+function TestResults({ t, blind }: { t: Test; blind: boolean }) {
   const repeats = Math.max(...t.results.map((r) => r.repeat), 1);
+  // Reveal lives in component state only: closing the page hides it again
+  const [revealed, setRevealed] = useState(false);
+  const hidden = blind && !revealed;
+  // Blind: shuffled (stable for this test) and lettered; otherwise the order as it comes
+  const rows: Array<{ v: Variant; letter?: string }> = blind
+    ? blindOrder(t.testId, t.variants.map((v) => v.key)).map(({ key, letter }) => ({ v: t.variants.find((x) => x.key === key)!, letter }))
+    : t.variants.map((v) => ({ v }));
   return (
     <div className="bg-white rounded-lg border p-4 space-y-4">
       <div className="flex flex-wrap items-baseline gap-x-4 text-sm">
         <span className="font-semibold text-gray-900">{t.design.title || 'Design'}</span>
         <span className="text-gray-600">{t.design.animal} · {t.design.aspectRatio} · {t.size}</span>
         <span className="text-gray-500">{new Date(t.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
-        <span className="font-medium ml-auto tabular-nums">{usd(t.results.reduce((s, r) => s + (r.costUsd ?? 0), 0))}</span>
+        {blind && !revealed && <Button variant="outline" size="sm" className="ml-auto" onClick={() => setRevealed(true)}>Reveal</Button>}
+        {!hidden && <span className={`font-medium tabular-nums ${blind ? '' : 'ml-auto'}`}>{usd(t.results.reduce((s, r) => s + (r.costUsd ?? 0), 0))}</span>}
       </div>
       <LikenessBox t={t} />
       <div className="overflow-x-auto">
@@ -102,11 +111,20 @@ function TestResults({ t }: { t: Test }) {
             </tr>
           </thead>
           <tbody>
-            {t.variants.map((v) => (
+            {rows.map(({ v, letter }) => (
               <tr key={v.key} className="align-top">
                 <td className="text-gray-800">
-                  <p className="font-medium">{v.label}</p>
-                  <p className="text-xs text-gray-500">{setupNote(v)}</p>
+                  {letter ? (
+                    <>
+                      <p className="font-medium">{hidden ? `Set-up ${letter}` : `Set-up ${letter}: ${v.label}`}</p>
+                      {!hidden && <p className="text-xs text-gray-500">{setupNote(v)}</p>}
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-medium">{v.label}</p>
+                      <p className="text-xs text-gray-500">{setupNote(v)}</p>
+                    </>
+                  )}
                 </td>
                 <td className="w-36"><Thumb url={t.designUrls[v.design]} /></td>
                 <td className="w-36"><Thumb url={(v.photo === 'crop' && t.cropUrl) || t.petUrl || undefined} sub="not recorded" /></td>
@@ -114,7 +132,7 @@ function TestResults({ t }: { t: Test }) {
                   const r = t.results.find((x) => x.variant === v.key && x.repeat === i + 1);
                   return (
                     <td key={i} className="w-48">
-                      {r && <Thumb url={r.ok ? r.url : undefined} sub={r.error} label={r.ok ? `${r.seconds}s · ${r.thinking} thinking · ${usd(r.costUsd)}` : `${r.seconds}s`} />}
+                      {r && <Thumb url={r.ok ? r.url : undefined} sub={r.error} label={hidden ? undefined : r.ok ? `${r.seconds}s · ${r.thinking} thinking · ${usd(r.costUsd)}` : `${r.seconds}s`} />}
                     </td>
                   );
                 })}
@@ -123,7 +141,7 @@ function TestResults({ t }: { t: Test }) {
           </tbody>
         </table>
       </div>
-      {Object.entries(t.prompts).filter(([k]) => t.variants.some((v) => v.prompt === k)).map(([k, p]) => (
+      {!hidden && Object.entries(t.prompts).filter(([k]) => t.variants.some((v) => v.prompt === k)).map(([k, p]) => (
         <details key={k} className="text-sm">
           <summary className="cursor-pointer text-gray-700">{PROMPT_LABEL[k] ?? k} ({p.length} characters)</summary>
           <pre className="mt-2 whitespace-pre-wrap text-xs bg-gray-50 rounded p-3 text-gray-800">{p}</pre>
@@ -146,6 +164,7 @@ export default function ConsistencyTestPage() {
   const [running, setRunning] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tests, setTests] = useState<Test[]>([]);
+  const [blind, setBlind] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -246,13 +265,17 @@ export default function ConsistencyTestPage() {
               {running ? <>Painting {calls}… <Elapsed since={running} /></> : calls > maxCalls ? `At most ${maxCalls} paintings` : `Paint ${calls} (about $${(calls * 0.06).toFixed(2)})`}
             </Button>
             {chosen.some((k) => variants.find((v) => v.key === k)?.design === 'empty') && <p className="text-xs text-gray-500">Animal-removed set-ups: the first time for a design, one extra painting removes its animal (kept for next time).</p>}
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} />
+              Blind: hide which set-up made each picture
+            </label>
             {running && <p className="text-xs text-gray-500">Up to 8 at a time; usually one to two minutes.</p>}
             {error && <p className="text-sm text-red-700">{error}</p>}
           </div>
         </div>
       </div>
 
-      {tests.map((t) => <TestResults key={t.testId} t={t} />)}
+      {tests.map((t) => <TestResults key={t.testId} t={t} blind={blind} />)}
     </div>
   );
 }

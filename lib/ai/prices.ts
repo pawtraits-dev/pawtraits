@@ -34,6 +34,13 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
     input: 1.5, outputText: 7.5, outputImage: 30,
     imageTokens: { '1K': 1120, '2K': 1680, '4K': 3780 },
   },
+  // Added 2026-12-10 from https://aistudio.google.com/docs/models/gemini-nano-banana-3 (on trial, not live).
+  // Batch is half price, as for the others.
+  'gemini-nano-banana-3': {
+    provider: 'gemini', label: 'Nano Banana 3',
+    input: 1.5, outputText: 7.5, outputImage: 30,
+    imageTokens: { '1K': 1120, '2K': 1680, '4K': 3780, '8K': 11340 },
+  },
   'gemini-3-pro-image': {
     provider: 'gemini', label: 'Nano Banana Pro',
     input: 2, outputText: 12, outputImage: 120,

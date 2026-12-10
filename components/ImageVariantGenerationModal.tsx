@@ -16,6 +16,7 @@ import { uploadImagesDirectBatch } from '@/lib/cloudinary-client';
 import OutfitPicker from '@/components/admin/OutfitPicker';
 import VariationRunDialog, { type RunRecipe } from '@/components/admin/VariationRunDialog';
 import { plainTitle } from '@/lib/variations/combos';
+import { GEMINI_TRIAL_MODELS } from '@/lib/gemini-models';
 
 interface ImageVariantGenerationModalProps {
   image: ImageCatalogWithDetails | null;
@@ -194,7 +195,7 @@ function VariationPreviewStep({
                 <div className="space-y-2">
                   <p className="font-medium text-sm">
                     {variation.variation_type}
-                    {variation.image_size && <span className="ml-2 text-xs font-normal text-gray-500">{variation.image_size}{variation.width ? ` · ${variation.width}×${variation.height}` : ''}</span>}
+                    {variation.image_size && <span className="ml-2 text-xs font-normal text-gray-500">{variation.image_size}{variation.width ? ` · ${variation.width}×${variation.height}` : ''}{variation.model ? ` · ${GEMINI_TRIAL_MODELS.find((m) => m.id === variation.model)?.label ?? variation.model}` : ''}</span>}
                     {variation.preview_url && <a href={variation.preview_url} target="_blank" rel="noreferrer" className="ml-2 text-xs font-normal text-purple-700 underline">Full size</a>}
                   </p>
                   <div className="text-xs text-gray-600 space-y-1">
@@ -343,6 +344,8 @@ export default function ImageVariantGenerationModal({
   const [selectedAge, setSelectedAge] = useState<'same' | 'adult' | 'young'>('same');
   // Output size; 4K on Nano Banana 2.1 costs about what 2K did on Pro
   const [imageSize, setImageSize] = useState<'2K' | '4K'>('4K');
+  // Image model for a trial; the first in the list is the live one
+  const [model, setModel] = useState<string>(GEMINI_TRIAL_MODELS[0].id);
   // One request per variation, two at a time (each well inside Vercel's 5-minute limit)
   const [progress, setProgress] = useState<GenProgress | null>(null);
   const stopRef = useRef(false);
@@ -662,6 +665,7 @@ export default function ImageVariantGenerationModal({
               currentFormat: image.format_id || '',
               targetAge: selectedAge,
               imageSize,
+              model,
               variationConfig: { breedCoats: [], outfits: [], formats: [], ...item.config },
             }),
           });
@@ -1337,6 +1341,17 @@ export default function ImageVariantGenerationModal({
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Model (trial) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border bg-gray-50">
+              <div>
+                <label htmlFor="variation-model" className="text-sm font-medium text-gray-800">Model</label>
+                <p className="text-xs text-gray-500">Nano Banana 3 is a trial: customers still get the live model. Saved batches always use the live model.</p>
+              </div>
+              <select id="variation-model" value={model} onChange={(e) => setModel(e.target.value)} className="h-9 rounded-md border bg-white px-2 text-sm">
+                {GEMINI_TRIAL_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              </select>
             </div>
 
             {/* Saved batches: big runs through Gemini Batch, half price */}
