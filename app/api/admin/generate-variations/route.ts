@@ -71,7 +71,7 @@ export async function POST(request: NextRequest) {
     geminiService.usage = { feature: 'admin-variation', imageId: originalImageId || null };
     if (['1K', '2K', '4K'].includes(imageSize)) geminiService.imageSize = imageSize;
     // Only a model on the trial list is accepted; anything else leaves the live model in place
-    if (isTrialModel(model)) geminiService.model = model;
+    if (model && isTrialModel(model)) geminiService.model = model;
     const results = [];
 
     // Load data for variations directly from database

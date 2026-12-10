@@ -28,7 +28,7 @@ interface ImageVariantGenerationModalProps {
 interface GenItem { key: string; label: string; config: { breedCoats?: { breedId: string; coatId: string }[]; outfits?: string[]; formats?: string[] } }
 interface GenProgress { total: number; done: number; running: boolean; stopped: boolean; failed: { item: GenItem; error: string }[] }
 
-/** Per-image price on Nano Banana 2.1 (lib/ai/prices.ts), for the size picker */
+/** Per-image price on Nano Banana 3 and 2.1, which share prices (lib/ai/prices.ts), for the size picker */
 const SIZE_PRICE: Record<string, string> = { '2K': '$0.05', '4K': '$0.11' };
 
 interface VariationPreviewStepProps {
@@ -342,10 +342,10 @@ export default function ImageVariantGenerationModal({
   const [formatSearch, setFormatSearch] = useState('');
   const [selectedAnimalType, setSelectedAnimalType] = useState<AnimalType | ''>('');
   const [selectedAge, setSelectedAge] = useState<'same' | 'adult' | 'young'>('same');
-  // Output size; 4K on Nano Banana 2.1 costs about what 2K did on Pro
+  // Output size; 4K on Nano Banana costs about what 2K did on Pro
   const [imageSize, setImageSize] = useState<'2K' | '4K'>('4K');
-  // Image model for a trial; the first in the list is the live one
-  const [model, setModel] = useState<string>(GEMINI_TRIAL_MODELS[0].id);
+  // Image model for a trial; '' = the live model (the server decides which)
+  const [model, setModel] = useState<string>('');
   // One request per variation, two at a time (each well inside Vercel's 5-minute limit)
   const [progress, setProgress] = useState<GenProgress | null>(null);
   const stopRef = useRef(false);
@@ -1347,9 +1347,10 @@ export default function ImageVariantGenerationModal({
             <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border bg-gray-50">
               <div>
                 <label htmlFor="variation-model" className="text-sm font-medium text-gray-800">Model</label>
-                <p className="text-xs text-gray-500">The first is the live model, which customers get. Saved batches always use the live model.</p>
+                <p className="text-xs text-gray-500">Live model is what customers get. Saved batches always use the live model.</p>
               </div>
               <select id="variation-model" value={model} onChange={(e) => setModel(e.target.value)} className="h-9 rounded-md border bg-white px-2 text-sm">
+                <option value="">Live model</option>
                 {GEMINI_TRIAL_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               </select>
             </div>

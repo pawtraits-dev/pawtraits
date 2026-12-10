@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { ReferencePicker, type Ref } from '@/components/admin/VariationRunDialog';
 import { blindOrder } from '@/lib/admin/blind-order';
 
-type Variant = { key: string; label: string; model: string; design: 'live' | 'clean' | 'empty' | 'original'; prompt: string; photo?: 'full' | 'crop'; guide?: boolean; thinking?: 'minimal' | 'medium' | 'high' };
+type Variant = { key: string; label: string; model: string; design: 'live' | 'clean' | 'empty' | 'original'; prompt: string; photo?: 'full' | 'crop'; guide?: boolean; thinking?: string };
 type Result = { variant: string; repeat: number; ok: boolean; seconds: number; url?: string; thinking?: number; input?: number; costUsd?: number | null; error?: string };
 type Test = {
   testId: string; at: string; size: string; petUrl: string | null;
@@ -22,7 +22,7 @@ const PROMPT_LABEL: Record<string, string> = {
   live: 'Live prompt', classic: 'Classic prompt', focused: 'Focused prompt', crop: 'Likeness + crop prompt', 'crop-no-words': 'Crop, no description prompt',
   empty: 'Empty scene prompt', 'empty-no-words': 'Empty scene, no description prompt', 'empty-pose': 'Empty scene + pose guide prompt', 'empty-pose-no-words': 'Empty scene + pose guide, no description prompt',
 };
-const setupNote = (v: Variant) => `${v.model}${v.thinking ? ` (${v.thinking} thinking)` : ''} · ${DESIGN_NOTE[v.design] ?? v.design}${v.guide ? ' + blurred pose guide' : ''}${v.photo === 'crop' ? ' + pet cropped close' : ''} · ${v.prompt} prompt`;
+const setupNote = (v: Variant) => `${v.model}${v.thinking === 'default' ? ' (default thinking)' : v.thinking ? ` (${v.thinking} thinking)` : ''} · ${DESIGN_NOTE[v.design] ?? v.design}${v.guide ? ' + blurred pose guide' : ''}${v.photo === 'crop' ? ' + pet cropped close' : ''} · ${v.prompt} prompt`;
 
 /** What Haiku wrote about the pet (the words the painter was told), as a plain list */
 function LikenessBox({ t }: { t: Test }) {

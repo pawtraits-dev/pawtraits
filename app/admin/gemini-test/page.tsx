@@ -7,7 +7,6 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { RefreshCw, Play, AlertCircle, CheckCircle, Copy } from 'lucide-react';
 import { SupabaseService } from '@/lib/supabase';
-import { GEMINI_IMAGE_MODELS, modelLabel } from '@/lib/gemini-models';
 import type { ImageCatalogWithDetails } from '@/lib/types';
 
 interface LogEntry {
@@ -497,7 +496,7 @@ export default function GeminiTestPage() {
               </div>
               <div>
                 <p className="font-medium text-gray-700">Gemini Model</p>
-                <p className="text-gray-600">{modelLabel(GEMINI_IMAGE_MODELS.pro)} ({GEMINI_IMAGE_MODELS.pro})</p>
+                <p className="text-gray-600">Live model: set on the server (Nano Banana 3 unless changed)</p>
               </div>
               <div>
                 <p className="font-medium text-gray-700">Environment</p>

@@ -236,11 +236,12 @@ async function submitJob(supabase: SupabaseClient, job: any) {
       const ref = await referenceFile(supabase, run, it.source_public_id);
       const imageConfig: Record<string, string> = { imageSize: run.image_size };
       if (ref.aspect) imageConfig.aspectRatio = ref.aspect;
+      const thinkingConfig = thinkingConfigFor(run.model);
       lines.push(JSON.stringify({
         key: it.id,
         request: {
           contents: [{ role: 'user', parts: [{ text: it.prompt }, { fileData: { fileUri: ref.uri, mimeType: ref.mimeType } }] }],
-          generationConfig: { responseModalities: ['IMAGE'], imageConfig, ...(thinkingConfigFor(run.model) ? { thinkingConfig: thinkingConfigFor(run.model) } : {}) },
+          generationConfig: { responseModalities: ['IMAGE'], imageConfig, ...(thinkingConfig ? { thinkingConfig } : {}) },
         },
       }));
     }

@@ -36,28 +36,37 @@ export function modelLabel(id: string): string {
   return MODEL_LABELS[id] ?? id;
 }
 
-/** Image models admin may choose for trials. The first is the live default. */
+/**
+ * Image models admin may choose for a trial. Fixed ids (client-safe: GEMINI_IMAGE_MODEL_PRO is a
+ * server-only variable, so the browser cannot know the live model). The picker's "Live model"
+ * entry is the empty value and means "whatever the server uses".
+ */
 export const GEMINI_TRIAL_MODELS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: GEMINI_IMAGE_MODELS.pro, label: `${modelLabel(GEMINI_IMAGE_MODELS.pro)} (live)` },
-  { id: NANO_BANANA_2_1, label: 'Nano Banana 2.1 (previous)' },
-  { id: NANO_BANANA_3, label: 'Nano Banana 3' },
-].filter((m, i, all) => all.findIndex((o) => o.id === m.id) === i);
+  { id: NANO_BANANA_3, label: modelLabel(NANO_BANANA_3) },
+  { id: NANO_BANANA_2_1, label: modelLabel(NANO_BANANA_2_1) },
+];
 
-/** True only for an id in GEMINI_TRIAL_MODELS (use to allow-list a model sent from the browser) */
+/** True only for an id in GEMINI_TRIAL_MODELS (use to allow-list a model sent from the browser); '' is false: it means the live model */
 export function isTrialModel(id: unknown): id is string {
   return typeof id === 'string' && GEMINI_TRIAL_MODELS.some((m) => m.id === id);
 }
 
-/** Thinking level for live image calls: 'minimal' unless GEMINI_IMAGE_THINKING says 'medium', 'high' or 'default' (send nothing). */
-export const GEMINI_IMAGE_THINKING = process.env.GEMINI_IMAGE_THINKING || 'minimal';
+/** Thinking level for live image calls: 'minimal' unless GEMINI_IMAGE_THINKING says 'low', 'medium', 'high' or 'default' (send nothing). Not case-sensitive. */
+export const GEMINI_IMAGE_THINKING = (process.env.GEMINI_IMAGE_THINKING || 'minimal').trim().toLowerCase();
 
 // Wire values of the SDK's ThinkingLevel enum (written out so no runtime SDK import is needed here)
-const THINKING_WIRE: Record<string, string> = { minimal: 'MINIMAL', medium: 'MEDIUM', high: 'HIGH' };
+const THINKING_WIRE: Record<string, string> = { minimal: 'MINIMAL', low: 'LOW', medium: 'MEDIUM', high: 'HIGH' };
+let warnedLevel = false;
 
 /** Models that accept a thinking level. Only Nano Banana 3 for now: 2.1 keeps its own default so a rollback is exact, and 3 Pro Image cannot turn thinking down. */
 export function thinkingConfigFor(model: string, level: string = GEMINI_IMAGE_THINKING): { thinkingLevel: ThinkingLevel } | undefined {
   if (typeof model !== 'string' || !model.startsWith(NANO_BANANA_3)) return undefined;
+  level = String(level).trim().toLowerCase();
   const wire = THINKING_WIRE[level];
+  if (!wire && level !== 'default' && !warnedLevel) {
+    warnedLevel = true;
+    console.warn(`GEMINI_IMAGE_THINKING "${level}" is not recognised (use minimal, low, medium, high or default); sending no thinking level.`);
+  }
   return wire ? { thinkingLevel: wire as ThinkingLevel } : undefined;
 }
 
@@ -83,7 +92,7 @@ export function toGeminiAspectRatio(ratio?: string | null): string | undefined {
 }
 
 /**
- * Output resolution. Previews (customer + admin) are generated at 2K (on Nano Banana 2.1 about
+ * Output resolution. Previews (customer + admin) are generated at 2K (on Nano Banana 3 and 2.1 about
  * $0.05 an image, vs $0.034 at 1K) and the 4K print master is made only when a Large is ordered.
  */
 export const GEMINI_IMAGE_SIZES = {

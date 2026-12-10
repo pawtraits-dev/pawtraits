@@ -12,7 +12,7 @@ import { describePetForPainting } from '@/lib/customise/describe-pet';
 import { getSetting } from '@/lib/app-settings';
 import { buildFocusedPaintingPrompt } from '@/lib/customise/focused-prompt';
 import { generateWithUsage, geminiTokens } from '@/lib/ai/usage';
-import { GEMINI_IMAGE_MODELS, NANO_BANANA_3, NANO_BANANA_2_1 } from '@/lib/gemini-models';
+import { GEMINI_IMAGE_MODELS, NANO_BANANA_3, NANO_BANANA_2_1, thinkingConfigFor } from '@/lib/gemini-models';
 import { costOf } from '@/lib/ai/prices';
 
 export const maxDuration = 300;
@@ -30,14 +30,20 @@ const OLD_MODEL = 'gemini-3-pro-image';
 
 type DesignImage = 'live' | 'clean' | 'empty' | 'original';
 type PromptKind = 'live' | 'focused' | 'classic' | 'crop' | 'crop-no-words' | 'empty' | 'empty-no-words' | 'empty-pose' | 'empty-pose-no-words';
-/** photo: what the pet image is ('crop' = cropped close to the pet); guide: a blurred pose guide goes between the design and the photo; thinking: Gemini thinking level (unset = the model's default) */
-type Variant = { label: string; model: string; design: DesignImage; prompt: PromptKind; photo?: 'full' | 'crop'; guide?: boolean; thinking?: 'minimal' | 'medium' | 'high' };
+/** photo: what the pet image is ('crop' = cropped close to the pet); guide: a blurred pose guide goes between the design and the photo; thinking: Gemini thinking level ('default' = send none, the model's own default; unset = whatever the live rule adds for this model) */
+type Variant = { label: string; model: string; design: DesignImage; prompt: PromptKind; photo?: 'full' | 'crop'; guide?: boolean; thinking?: 'minimal' | 'medium' | 'high' | 'default' };
 /** The SDK's enum (its wire values are upper case) for each level we offer */
 const THINKING_LEVELS = { minimal: ThinkingLevel.MINIMAL, medium: ThinkingLevel.MEDIUM, high: ThinkingLevel.HIGH } as const;
+/** The thinking level a set-up really sends: its own, 'default' (none), or what the live rule adds for its model (undefined = none) */
+function effectiveThinking(v: Variant): string | undefined {
+  if (v.thinking) return v.thinking;
+  return thinkingConfigFor(v.model)?.thinkingLevel?.toLowerCase();
+}
 const VARIANTS: Record<string, Variant> = {
   live: { label: 'As live now', model: LIVE_MODEL, design: 'live', prompt: 'live' },
   prev: { label: 'Nano Banana 2.1 (previous), as live', model: PREV_MODEL, design: 'live', prompt: 'live' },
-  nb3: { label: 'Nano Banana 3, as live, medium thinking', model: NB3_MODEL, design: 'live', prompt: 'live', thinking: 'medium' },
+  nb3: { label: "Nano Banana 3, as live, model's default thinking", model: NB3_MODEL, design: 'live', prompt: 'live', thinking: 'default' },
+  'nb3-medium': { label: 'Nano Banana 3, as live, medium thinking', model: NB3_MODEL, design: 'live', prompt: 'live', thinking: 'medium' },
   'nb3-minimal': { label: 'Nano Banana 3, as live, minimal thinking', model: NB3_MODEL, design: 'live', prompt: 'live', thinking: 'minimal' },
   'live-minimal': { label: 'Nano Banana 2.1 (previous), as live, minimal thinking', model: PREV_MODEL, design: 'live', prompt: 'live', thinking: 'minimal' },
   classic: { label: 'Classic prompt (before 3 Dec 2026)', model: LIVE_MODEL, design: 'live', prompt: 'classic' },
@@ -57,7 +63,7 @@ const VARIANTS: Record<string, Variant> = {
 /** "As live now" when customers get the likeness version: the design's original upload, the pet cropped close, the crop prompt with the written description */
 const LIVE_LIKENESS: Variant = { ...VARIANTS.live, design: 'original', prompt: 'crop', photo: 'crop' };
 /** Set-ups that are "as live" apart from the model and thinking level: they follow the live prompt version the same way */
-const AS_LIVE_KEYS = new Set(['live', 'prev', 'nb3', 'nb3-minimal', 'live-minimal']);
+const AS_LIVE_KEYS = new Set(['live', 'prev', 'nb3', 'nb3-medium', 'nb3-minimal', 'live-minimal']);
 const EXPERIMENT_KIND: Partial<Record<PromptKind, { kind: LikenessExperimentKind; words: boolean }>> = {
   crop: { kind: 'crop', words: true }, 'crop-no-words': { kind: 'crop', words: false },
   empty: { kind: 'empty-scene', words: true }, 'empty-no-words': { kind: 'empty-scene', words: false },
@@ -136,7 +142,11 @@ export async function GET() {
       design: { id: d.id ?? rows[0].image_id, title: (d.description || '').replace(/\*\*/g, '').slice(0, 80), aspectRatio: one(d.formats)?.aspect_ratio ?? null, animal: one(d.breeds)?.name ?? null },
       designUrls,
       prompts: {},
-      variants: keys.map((key) => ({ key, ...VARIANTS[key] })),
+      // Label and set-up come from today's table; model and thinking are what the stored rows really used
+      variants: keys.map((key) => {
+        const row = rows.find((r) => r.meta.variant === key);
+        return { key, ...VARIANTS[key], model: row?.model ?? VARIANTS[key].model, thinking: row?.meta?.thinking };
+      }),
       results: rows.map((r) => ({
         variant: r.meta.variant, repeat: r.meta.repeat, ok: r.success,
         seconds: Math.round((r.duration_ms ?? 0) / 100) / 10, thinking: r.thinking_tokens, costUsd: r.cost_usd == null ? null : Number(r.cost_usd),
@@ -147,7 +157,7 @@ export async function GET() {
     };
   });
 
-  return NextResponse.json({ variants: Object.entries(VARIANTS).map(([key, v]) => ({ key, ...v })), size: CUSTOMER_PREVIEW_SIZE, maxCalls: MAX_CALLS, history });
+  return NextResponse.json({ variants: Object.entries(VARIANTS).map(([key, v]) => ({ key, ...v, thinking: effectiveThinking(v) })), size: CUSTOMER_PREVIEW_SIZE, maxCalls: MAX_CALLS, history });
 }
 
 export async function POST(request: NextRequest) {
@@ -266,7 +276,7 @@ export async function POST(request: NextRequest) {
     for (const [pk, e] of Object.entries(EXPERIMENT_KIND) as [PromptKind, { kind: LikenessExperimentKind; words: boolean }][]) {
       prompts[pk] = buildLikenessExperimentPrompt(e.kind, { variationPromptTemplate: base.variationPromptTemplate, aspectRatio, designBreedName: base.designBreedName, likeness, withDescription: e.words, poseWords });
     }
-    const extras = (v: Variant) => ({ ...(EXPERIMENT_KIND[v.prompt] ? { cropUrl, guideUrl: v.guide ? guideUrl : null, likeness } : {}), ...(v.thinking ? { thinking: v.thinking } : {}) });
+    const extras = (v: Variant) => ({ ...(EXPERIMENT_KIND[v.prompt] ? { cropUrl, guideUrl: v.guide ? guideUrl : null, likeness } : {}), ...(effectiveThinking(v) ? { thinking: effectiveThinking(v) } : {}) });
 
     const jobs = keys.flatMap((key) => Array.from({ length: repeats }, (_, r) => async () => {
       const v = variantOf(key);
@@ -284,9 +294,9 @@ export async function POST(request: NextRequest) {
           ...painting,
           model: v.model,
           // Thinking level is merged into the config (imageConfig stays); unset = request unchanged
-          ...(v.thinking ? { config: { ...painting.config, thinkingConfig: { thinkingLevel: THINKING_LEVELS[v.thinking] } } } : {}),
+          ...(v.thinking && v.thinking !== 'default' ? { config: { ...painting.config, thinkingConfig: { thinkingLevel: THINKING_LEVELS[v.thinking] } } } : {}),
         };
-        const response = await generateWithUsage(ai, { feature: 'consistency-test', imageId: d.id, meta: { testId, variant: key, repeat: r + 1, petUrl, designUrl: designUrls[v.design], ...(v.design === 'original' ? { originalId } : {}), aspectRatio: aspectRatio ?? null, ...extras(v) } }, req);
+        const response = await generateWithUsage(ai, { feature: 'consistency-test', imageId: d.id, meta: { testId, variant: key, repeat: r + 1, petUrl, designUrl: designUrls[v.design], ...(v.design === 'original' ? { originalId } : {}), aspectRatio: aspectRatio ?? null, ...extras(v) } }, req, { liveThinking: v.thinking !== 'default' });
         const seconds = Math.round((Date.now() - started) / 100) / 10;
         const base64 = imageFrom(response);
         if (!base64) throw new Error(`No image (${(response as any)?.candidates?.[0]?.finishReason || 'no reason given'})`);

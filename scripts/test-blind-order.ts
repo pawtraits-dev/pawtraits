@@ -23,7 +23,7 @@ ok('different ids give more than one order', new Set(ids.map((id) => blindOrder(
 ok('more than 26 keys get unique letters', new Set(blindOrder('x', Array.from({ length: 30 }, (_, i) => `k${i}`)).map((x) => x.letter)).size === 30);
 
 // Trial models
-ok('trial: live model', isTrialModel(GEMINI_TRIAL_MODELS[0].id));
+ok('trial: first listed model', isTrialModel(GEMINI_TRIAL_MODELS[0].id));
 ok('trial: nb3', isTrialModel('gemini-nano-banana-3'));
 ok('trial: 2.1', isTrialModel('gemini-nano-banana-2.1'));
 ok('trial: other model rejected', !isTrialModel('gemini-3-pro-image'));
