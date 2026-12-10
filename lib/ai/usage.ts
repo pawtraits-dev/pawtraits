@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { GenerateContentResponse } from '@google/genai';
 import type Anthropic from '@anthropic-ai/sdk';
+import { thinkingConfigFor } from '@/lib/gemini-models';
 import { costOf, PRICES_AS_OF, priceFor, type TokenCounts } from '@/lib/ai/prices';
 
 /**
@@ -185,9 +186,22 @@ export async function trackClaude<T>(ctx: UsageContext, call: () => Promise<T>, 
   }
 }
 
+/**
+ * The request with the live thinking level added (see thinkingConfigFor). An explicit
+ * config.thinkingConfig always wins; models with no live level (2.1, 3 Pro Image) get the request back
+ * untouched. Never mutates the caller's request.
+ */
+export function withLiveThinking<T extends { model: string; config?: any }>(request: T): T {
+  if (request.config?.thinkingConfig) return request;
+  const thinkingConfig = thinkingConfigFor(request.model);
+  if (!thinkingConfig) return request;
+  return { ...request, config: { ...request.config, thinkingConfig } };
+}
+
 /** `ai.models.generateContent(request)` with usage logging (drop-in: same request, same response) */
 export function generateWithUsage<R = GenerateContentResponse>(ai: { models: { generateContent: (req: any) => Promise<R> } }, ctx: UsageContext, request: { model: string; config?: any; [k: string]: any }): Promise<R> {
-  return trackGemini(ctx, () => ai.models.generateContent(request), request);
+  const sent = withLiveThinking(request);
+  return trackGemini(ctx, () => ai.models.generateContent(sent), request);
 }
 
 /** `anthropic.messages.create(request)` with usage logging (drop-in) */

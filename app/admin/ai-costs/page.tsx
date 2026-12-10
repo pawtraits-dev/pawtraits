@@ -213,7 +213,7 @@ export default function AiCostsPage() {
 
               <div className="bg-white rounded-lg border p-4">
                 <h2 className="font-semibold text-gray-900 mb-1">Where the money goes</h2>
-                <p className="text-xs text-gray-500 mb-3">Nano Banana 2.1 halved the image price but charges more for input and thinking; this shows whether that matters.</p>
+                <p className="text-xs text-gray-500 mb-3">Nano Banana 3 (live since 10 Dec 2026) and 2.1 have the same prices: cheap images, dearer input and thinking. This shows whether that matters.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   {[
                     { label: 'Input (prompts and photos)', cost: view.total.input, tokens: view.total.tokensIn },

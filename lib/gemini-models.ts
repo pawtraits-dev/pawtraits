@@ -4,34 +4,61 @@
  * Change models here (or via env vars) — never hardcode model IDs in routes.
  * Current GA models: https://ai.google.dev/gemini-api/docs/models
  *
- *   pro   → Nano Banana 2.1   (gemini-nano-banana-2.1)     customer-facing (was Nano Banana Pro,
- *                                                         gemini-3-pro-image; set
- *                                                         GEMINI_IMAGE_MODEL_PRO to go back)
- *   flash → Nano Banana 2.1   (gemini-nano-banana-2.1)     fast, production-scale (mugs)
+ *   pro   → Nano Banana 3     (gemini-nano-banana-3)       customer-facing
+ *   flash → Nano Banana 3     (gemini-nano-banana-3)       fast, production-scale (mugs)
  *   lite  → Nano Banana 2 Lite (gemini-3.1-flash-lite-image) cheapest/fastest, 1K only
  *
- * Nano Banana 3 (gemini-nano-banana-3) is on trial in admin only (GEMINI_TRIAL_MODELS), not live.
+ * pro and flash are Nano Banana 3 with MINIMAL thinking (owner's decision, 10 Dec 2026, after the
+ * admin Consistency Test). To go back, set GEMINI_IMAGE_MODEL_PRO and GEMINI_IMAGE_MODEL_FLASH to
+ * gemini-nano-banana-2.1: it gets no thinking setting, exactly as before. GEMINI_IMAGE_THINKING
+ * ('medium', 'high' or 'default' = send nothing) changes the level for Nano Banana 3.
  *
  * Nano Banana 2.1 (stable, Oct 2026) halves the per-image price of Nano Banana 2, but input
  * and thinking tokens cost more, so keep prompts and reference images lean.
  */
 
 import { ALLOWED_ASPECT_RATIOS, parseRatio } from '@/lib/print/print-geometry';
+// Type-only import: erased at build time, so this client-reachable file does not pull in the SDK
+import type { ThinkingLevel } from '@google/genai';
+
+export const NANO_BANANA_3 = 'gemini-nano-banana-3';
+export const NANO_BANANA_2_1 = 'gemini-nano-banana-2.1';
+
 export const GEMINI_IMAGE_MODELS = {
-  pro: process.env.GEMINI_IMAGE_MODEL_PRO || 'gemini-nano-banana-2.1',
-  flash: process.env.GEMINI_IMAGE_MODEL_FLASH || 'gemini-nano-banana-2.1',
+  pro: process.env.GEMINI_IMAGE_MODEL_PRO || NANO_BANANA_3,
+  flash: process.env.GEMINI_IMAGE_MODEL_FLASH || NANO_BANANA_3,
   lite: process.env.GEMINI_IMAGE_MODEL_LITE || 'gemini-3.1-flash-lite-image',
 } as const;
 
+const MODEL_LABELS: Record<string, string> = { [NANO_BANANA_3]: 'Nano Banana 3', [NANO_BANANA_2_1]: 'Nano Banana 2.1' };
+/** Plain name of a model id (the id itself when unknown) */
+export function modelLabel(id: string): string {
+  return MODEL_LABELS[id] ?? id;
+}
+
 /** Image models admin may choose for trials. The first is the live default. */
 export const GEMINI_TRIAL_MODELS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: GEMINI_IMAGE_MODELS.pro, label: 'Nano Banana 2.1 (live)' },
-  { id: 'gemini-nano-banana-3', label: 'Nano Banana 3 (trial)' },
+  { id: GEMINI_IMAGE_MODELS.pro, label: `${modelLabel(GEMINI_IMAGE_MODELS.pro)} (live)` },
+  { id: NANO_BANANA_2_1, label: 'Nano Banana 2.1 (previous)' },
+  { id: NANO_BANANA_3, label: 'Nano Banana 3' },
 ].filter((m, i, all) => all.findIndex((o) => o.id === m.id) === i);
 
 /** True only for an id in GEMINI_TRIAL_MODELS (use to allow-list a model sent from the browser) */
 export function isTrialModel(id: unknown): id is string {
   return typeof id === 'string' && GEMINI_TRIAL_MODELS.some((m) => m.id === id);
+}
+
+/** Thinking level for live image calls: 'minimal' unless GEMINI_IMAGE_THINKING says 'medium', 'high' or 'default' (send nothing). */
+export const GEMINI_IMAGE_THINKING = process.env.GEMINI_IMAGE_THINKING || 'minimal';
+
+// Wire values of the SDK's ThinkingLevel enum (written out so no runtime SDK import is needed here)
+const THINKING_WIRE: Record<string, string> = { minimal: 'MINIMAL', medium: 'MEDIUM', high: 'HIGH' };
+
+/** Models that accept a thinking level. Only Nano Banana 3 for now: 2.1 keeps its own default so a rollback is exact, and 3 Pro Image cannot turn thinking down. */
+export function thinkingConfigFor(model: string, level: string = GEMINI_IMAGE_THINKING): { thinkingLevel: ThinkingLevel } | undefined {
+  if (typeof model !== 'string' || !model.startsWith(NANO_BANANA_3)) return undefined;
+  const wire = THINKING_WIRE[level];
+  return wire ? { thinkingLevel: wire as ThinkingLevel } : undefined;
 }
 
 export type GeminiImageTier = keyof typeof GEMINI_IMAGE_MODELS;

@@ -1347,7 +1347,7 @@ export default function ImageVariantGenerationModal({
             <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border bg-gray-50">
               <div>
                 <label htmlFor="variation-model" className="text-sm font-medium text-gray-800">Model</label>
-                <p className="text-xs text-gray-500">Nano Banana 3 is a trial: customers still get the live model. Saved batches always use the live model.</p>
+                <p className="text-xs text-gray-500">The first is the live model, which customers get. Saved batches always use the live model.</p>
               </div>
               <select id="variation-model" value={model} onChange={(e) => setModel(e.target.value)} className="h-9 rounded-md border bg-white px-2 text-sm">
                 {GEMINI_TRIAL_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}

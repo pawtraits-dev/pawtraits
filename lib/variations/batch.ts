@@ -5,7 +5,7 @@ import { frameForNewVersion } from '@/lib/frames/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { v2 as cloudinary } from 'cloudinary';
 import { GeminiVariationService } from '@/lib/gemini-variation-service';
-import { GEMINI_IMAGE_MODELS, toGeminiAspectRatio } from '@/lib/gemini-models';
+import { GEMINI_IMAGE_MODELS, thinkingConfigFor, toGeminiAspectRatio } from '@/lib/gemini-models';
 import { loadCatalogImageBase64, uploadVariationPreview, promoteVariationPreview } from '@/lib/catalog/variation-previews';
 import { registerCloudinaryImage } from '@/lib/catalog/register-image';
 import { geminiTokens, recordUsage } from '@/lib/ai/usage';
@@ -268,14 +268,15 @@ async function referenceFile(supabase: SupabaseClient, run: any, refId: string, 
 }
 
 /** One JSONL line per item: prompt + the reference image (uploaded once per run) */
-export function batchRequestLine(item: { id: string; gemini_prompt: string; metadata: any }, file: { uri: string; mimeType: string }, imageSize: string): string {
+export function batchRequestLine(item: { id: string; gemini_prompt: string; metadata: any }, file: { uri: string; mimeType: string }, imageSize: string, model?: string): string {
   const imageConfig: Record<string, string> = { imageSize };
   if (item.metadata?.aspect_ratio) imageConfig.aspectRatio = item.metadata.aspect_ratio;
+  const thinkingConfig = model ? thinkingConfigFor(model) : undefined;
   return JSON.stringify({
     key: item.id,
     request: {
       contents: [{ role: 'user', parts: [{ text: item.gemini_prompt }, { fileData: { fileUri: file.uri, mimeType: file.mimeType } }] }],
-      generationConfig: { responseModalities: ['IMAGE'], imageConfig },
+      generationConfig: { responseModalities: ['IMAGE'], imageConfig, ...(thinkingConfig ? { thinkingConfig } : {}) },
     },
   });
 }
@@ -287,7 +288,7 @@ async function submitJob(supabase: SupabaseClient, job: any, deps: Deps = {}): P
   if (!items?.length) { await supabase.from('variation_run_jobs').update({ state: 'processed', processed_at: new Date().toISOString() }).eq('id', job.id); return; }
   try {
     const lines: string[] = [];
-    for (const it of items) lines.push(batchRequestLine(it, await referenceFile(supabase, run, it.reference_image_id, deps), run.image_size));
+    for (const it of items) lines.push(batchRequestLine(it, await referenceFile(supabase, run, it.reference_image_id, deps), run.image_size, run.model));
     const ai = deps.ai ?? gemini();
     const src = await ai.files.upload({ file: new Blob([lines.join('\n')], { type: 'application/jsonl' }), config: { mimeType: 'jsonl', displayName: `pawtraits-${job.id}` } });
     const batch = await ai.batches.create({ model: run.model, src: src.name!, config: { displayName: `pawtraits-${run.id.slice(0, 8)}-${job.id.slice(0, 8)}` } });

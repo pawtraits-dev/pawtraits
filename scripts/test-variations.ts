@@ -43,6 +43,13 @@ const ok = (name: string, cond: unknown) => { if (cond) pass++; else { fail++; c
   ok('line: image only, size and shape', line.request.generationConfig.responseModalities.join() === 'IMAGE' && line.request.generationConfig.imageConfig.imageSize === '4K' && line.request.generationConfig.imageConfig.aspectRatio === '2:3');
   ok('line: no shape when unknown', !('aspectRatio' in JSON.parse(batchRequestLine({ id: 'x', gemini_prompt: 'p', metadata: {} }, { uri: 'u', mimeType: 'image/png' }, '2K')).request.generationConfig.imageConfig));
 
+  // Thinking level in the line: Nano Banana 3 minimal, 2.1 nothing (rollback stays exact)
+  const fileRef = { uri: 'u', mimeType: 'image/png' };
+  const nb3Line = JSON.parse(batchRequestLine({ id: 'x', gemini_prompt: 'p', metadata: {} }, fileRef, '2K', 'gemini-nano-banana-3'));
+  ok('line: NB3 carries minimal thinking', nb3Line.request.generationConfig.thinkingConfig?.thinkingLevel === 'MINIMAL' && nb3Line.request.generationConfig.imageConfig.imageSize === '2K');
+  ok('line: 2.1 carries no thinking', !('thinkingConfig' in JSON.parse(batchRequestLine({ id: 'x', gemini_prompt: 'p', metadata: {} }, fileRef, '2K', 'gemini-nano-banana-2.1')).request.generationConfig));
+  ok('line: no model, no thinking', !('thinkingConfig' in JSON.parse(batchRequestLine({ id: 'x', gemini_prompt: 'p', metadata: {} }, fileRef, '2K')).request.generationConfig));
+
   // Results parsing: lines split across chunks, big lines, no trailing newline
   const big = 'A'.repeat(300_000);
   const text = `{"key":"a","response":{"x":"${big}"}}\n\n{"key":"b","error":{"message":"blocked"}}\n{"key":"c"}`;

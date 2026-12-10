@@ -14,7 +14,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { v2 as cloudinary } from 'cloudinary';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { GEMINI_IMAGE_MODELS, imageDimensions, toGeminiAspectRatio } from '@/lib/gemini-models';
+import { GEMINI_IMAGE_MODELS, imageDimensions, thinkingConfigFor, toGeminiAspectRatio } from '@/lib/gemini-models';
 import { nearestAllowedRatio } from '@/lib/print/print-geometry';
 import { chunk, estimateBatchImageCost, jobStateFromGemini } from '@/lib/variations/combos';
 import { jsonlLines } from '@/lib/variations/batch';
@@ -240,7 +240,7 @@ async function submitJob(supabase: SupabaseClient, job: any) {
         key: it.id,
         request: {
           contents: [{ role: 'user', parts: [{ text: it.prompt }, { fileData: { fileUri: ref.uri, mimeType: ref.mimeType } }] }],
-          generationConfig: { responseModalities: ['IMAGE'], imageConfig },
+          generationConfig: { responseModalities: ['IMAGE'], imageConfig, ...(thinkingConfigFor(run.model) ? { thinkingConfig: thinkingConfigFor(run.model) } : {}) },
         },
       }));
     }

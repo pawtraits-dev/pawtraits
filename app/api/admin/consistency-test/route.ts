@@ -12,6 +12,7 @@ import { describePetForPainting } from '@/lib/customise/describe-pet';
 import { getSetting } from '@/lib/app-settings';
 import { buildFocusedPaintingPrompt } from '@/lib/customise/focused-prompt';
 import { generateWithUsage, geminiTokens } from '@/lib/ai/usage';
+import { GEMINI_IMAGE_MODELS, NANO_BANANA_3, NANO_BANANA_2_1 } from '@/lib/gemini-models';
 import { costOf } from '@/lib/ai/prices';
 
 export const maxDuration = 300;
@@ -22,8 +23,9 @@ export const maxDuration = 300;
  * faithful and more repeatable before it goes near customers. Results go to pawtraits/consistency-tests.
  */
 const FOLDER = 'pawtraits/consistency-tests';
-const LIVE_MODEL = 'gemini-nano-banana-2.1';
-const NB3_MODEL = 'gemini-nano-banana-3'; // on trial, not live (lib/gemini-models.ts GEMINI_TRIAL_MODELS)
+const LIVE_MODEL = GEMINI_IMAGE_MODELS.pro; // Nano Banana 3 with minimal thinking since 10 Dec 2026 (added by generateWithUsage)
+const NB3_MODEL = NANO_BANANA_3;
+const PREV_MODEL = NANO_BANANA_2_1;
 const OLD_MODEL = 'gemini-3-pro-image';
 
 type DesignImage = 'live' | 'clean' | 'empty' | 'original';
@@ -34,9 +36,10 @@ type Variant = { label: string; model: string; design: DesignImage; prompt: Prom
 const THINKING_LEVELS = { minimal: ThinkingLevel.MINIMAL, medium: ThinkingLevel.MEDIUM, high: ThinkingLevel.HIGH } as const;
 const VARIANTS: Record<string, Variant> = {
   live: { label: 'As live now', model: LIVE_MODEL, design: 'live', prompt: 'live' },
-  nb3: { label: 'Nano Banana 3, as live', model: NB3_MODEL, design: 'live', prompt: 'live' },
+  prev: { label: 'Nano Banana 2.1 (previous), as live', model: PREV_MODEL, design: 'live', prompt: 'live' },
+  nb3: { label: 'Nano Banana 3, as live, medium thinking', model: NB3_MODEL, design: 'live', prompt: 'live', thinking: 'medium' },
   'nb3-minimal': { label: 'Nano Banana 3, as live, minimal thinking', model: NB3_MODEL, design: 'live', prompt: 'live', thinking: 'minimal' },
-  'live-minimal': { label: 'As live now, minimal thinking', model: LIVE_MODEL, design: 'live', prompt: 'live', thinking: 'minimal' },
+  'live-minimal': { label: 'Nano Banana 2.1 (previous), as live, minimal thinking', model: PREV_MODEL, design: 'live', prompt: 'live', thinking: 'minimal' },
   classic: { label: 'Classic prompt (before 3 Dec 2026)', model: LIVE_MODEL, design: 'live', prompt: 'classic' },
   clean: { label: 'Clean design image', model: LIVE_MODEL, design: 'clean', prompt: 'live' },
   'clean-focused': { label: 'Clean design + focused prompt', model: LIVE_MODEL, design: 'clean', prompt: 'focused' },
@@ -54,7 +57,7 @@ const VARIANTS: Record<string, Variant> = {
 /** "As live now" when customers get the likeness version: the design's original upload, the pet cropped close, the crop prompt with the written description */
 const LIVE_LIKENESS: Variant = { ...VARIANTS.live, design: 'original', prompt: 'crop', photo: 'crop' };
 /** Set-ups that are "as live" apart from the model and thinking level: they follow the live prompt version the same way */
-const AS_LIVE_KEYS = new Set(['live', 'nb3', 'nb3-minimal', 'live-minimal']);
+const AS_LIVE_KEYS = new Set(['live', 'prev', 'nb3', 'nb3-minimal', 'live-minimal']);
 const EXPERIMENT_KIND: Partial<Record<PromptKind, { kind: LikenessExperimentKind; words: boolean }>> = {
   crop: { kind: 'crop', words: true }, 'crop-no-words': { kind: 'crop', words: false },
   empty: { kind: 'empty-scene', words: true }, 'empty-no-words': { kind: 'empty-scene', words: false },
